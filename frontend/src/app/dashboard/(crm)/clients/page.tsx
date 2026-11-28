@@ -1,6 +1,9 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { PageHead, Progress, useAction, useData, Empty } from '@/components/ui';
+import { useState } from 'react';
+import { Modal, PageHead, Progress, useAction, useData, Empty } from '@/components/ui';
+import ClientFiles from '@/components/ClientFiles';
+import { ROLE_LABELS } from '@/lib/labels';
 import { api } from '@/lib/api';
 import { useMe } from '@/lib/me';
 
@@ -8,7 +11,10 @@ export default function Clients() {
   const me = useMe();
   const run = useAction();
   const { data: rows, reload } = useData<any[]>('/tasks/quotas');
-  const canAssign = ['responsable_technique', 'responsable_communication', 'admin'].includes(me.role);
+  const canAssign = ['responsable_communication', 'admin'].includes(me.role);
+  const [docs, setDocs] = useState<any>(null);
+  // Rôles lisibles dans la colonne Équipe (« graphiste » → « Graphiste »)
+  const team = (t: string) => t.replace(/\(([a-z_]+)\)/g, (_, r) => `(${ROLE_LABELS[r] || r})`);
   const { data: gds } = useData<any[]>(canAssign ? '/users?role=graphiste' : null);
 
   return (
@@ -25,12 +31,12 @@ export default function Clients() {
               {rows?.map((c) => (
                 <tr key={c.id}>
                   <td><b>{c.name}</b>{c.priority === 1 && <span className="badge accent" style={{ marginLeft: 6 }}>Prioritaire</span>}
-                    {c.drive_url && <span className="sub"><a href={c.drive_url} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)' }}>Dossier Drive du client</a></span>}
-                    {c.documents_url && <span className="sub"><a href={c.documents_url} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)' }}>Charte, logos & documents</a></span>}</td>
+                    {c.contract_no && <span className="sub">Contrat N° {c.contract_no}</span>}
+                    <span className="sub"><button type="button" className="link-btn" onClick={() => setDocs(c)}>Charte, logos & documents{Number(c.files_count) ? ` (${c.files_count})` : ''}</button></span></td>
                   <td>{c.offer || '—'}</td>
                   <td>{c.posts_month ? <><Progress value={c.posts_done / c.posts_month} /><span className="sub">{c.posts_done} / {c.posts_month} · reste {Math.max(0, c.posts_month - c.posts_done)}</span></> : '—'}</td>
                   <td>{c.stories_month ? <><Progress value={c.stories_done / c.stories_month} tone="var(--blue)" /><span className="sub">{c.stories_done} / {c.stories_month} · reste {Math.max(0, c.stories_month - c.stories_done)}</span></> : '—'}</td>
-                  <td style={{ fontSize: 13, color: 'var(--muted)', maxWidth: 280 }}>{c.team || '—'}</td>
+                  <td style={{ fontSize: 13, color: 'var(--muted)', maxWidth: 280 }}>{c.team ? team(c.team) : '—'}</td>
                   {canAssign && (
                     <td>
                       <select className="select" style={{ height: 32 }} defaultValue=""
@@ -44,6 +50,11 @@ export default function Clients() {
             </tbody>
           </table>
         </div>
+      )}
+      {docs && (
+        <Modal title={`Documents · ${docs.name}`} onClose={() => { setDocs(null); reload(); }} wide>
+          <ClientFiles prospectId={docs.id} title="Charte, logos et documents" hint="Déposés dans le CRM par l’équipe ou par le client depuis son espace : ils s’ouvrent directement, sans demande d’accès." />
+        </Modal>
       )}
     </>
   );

@@ -6,7 +6,7 @@ import '../espace.css';
 // Comptes de démonstration (base locale uniquement — voir backend/src/seed.js)
 const DEMO = [
   ['ceo', 'admin'], ['resp.commercial', 'responsable_commercial'], ['sedentaire', 'commercial_sedentaire'], ['terrain', 'commercial_terrain'],
-  ['resp.com', 'responsable_communication'], ['resp.tech', 'responsable_technique'], ['cc', 'charge_clientele'], ['gd', 'graphiste'],
+  ['resp.com', 'responsable_communication'], ['cc', 'charge_clientele'], ['gd', 'graphiste'],
   ['cm', 'community_manager'], ['photo', 'photographe'], ['dev', 'developpeur'], ['recouvrement', 'recouvrement'],
 ];
 

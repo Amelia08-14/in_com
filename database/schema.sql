@@ -3,7 +3,7 @@
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
-DROP TABLE IF EXISTS dossier_payments, dossier_items, cart_events, cart_items, carts, notifications, contact_requests, orders, services, tickets,
+DROP TABLE IF EXISTS client_files, dossier_invoices, dossier_payments, dossier_items, cart_events, cart_items, carts, notifications, contact_requests, orders, services, tickets,
   task_history, task_versions, tasks, client_assignments, dossier_history, dossiers,
   deal_history, deals, reports, prospects, offers, user_sectors, sectors, users;
 
@@ -16,13 +16,13 @@ CREATE TABLE users (
   name VARCHAR(120) NOT NULL,
   email VARCHAR(160) NOT NULL UNIQUE,
   password_hash VARCHAR(100) NOT NULL,
+  must_change_password TINYINT(1) NOT NULL DEFAULT 0,   -- accès temporaire : nouveau mot de passe exigé
   role ENUM(
     'admin',                     -- CEO / direction
     'responsable_commercial',
     'commercial_sedentaire',
     'commercial_terrain',
     'responsable_communication',
-    'responsable_technique',
     'charge_clientele',
     'graphiste',
     'community_manager',
@@ -46,6 +46,7 @@ CREATE TABLE users (
   daily_capacity INT NOT NULL DEFAULT 6,   -- capacité journalière (graphiste)
   active TINYINT(1) NOT NULL DEFAULT 1,
   preferences TEXT NULL,                   -- préférences d'affichage (JSON)
+  last_login_at DATETIME NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -67,12 +68,14 @@ CREATE TABLE offers (
   id INT AUTO_INCREMENT PRIMARY KEY,
   code VARCHAR(30) NOT NULL UNIQUE,
   name VARCHAR(80) NOT NULL,
+  tagline VARCHAR(160) NULL,           -- sous-titre de l'offre (« Faire connaître son entreprise »)
   price_month INT NOT NULL,           -- DA HT / mois
   posts_month INT NOT NULL DEFAULT 0,
   stories_month INT NOT NULL DEFAULT 0,
   reels_month INT NOT NULL DEFAULT 0,
   features TEXT,
-  pitch VARCHAR(255) NULL,             -- accroche affichée sur le site
+  pitch VARCHAR(255) NULL,             -- description affichée sur le site
+  objective VARCHAR(255) NULL,         -- objectif de l'offre
   items TEXT NULL,                     -- une ligne par avantage affiché
   gift VARCHAR(255) NULL,              -- cadeau affiché (vide = aucun)
   featured TINYINT(1) NOT NULL DEFAULT 0,
@@ -159,6 +162,7 @@ CREATE TABLE deal_history (
 -- ───────────── Dossiers clients (signé → livré / publié) ─────────────
 CREATE TABLE dossiers (
   id INT AUTO_INCREMENT PRIMARY KEY,
+  contract_no INT NULL UNIQUE,             -- numéro du contrat (dernier + 1 à la signature)
   prospect_id INT NOT NULL,
   offer_id INT NULL,
   title VARCHAR(200) NOT NULL,
@@ -207,6 +211,39 @@ CREATE TABLE dossier_payments (
   INDEX (dossier_id),
   FOREIGN KEY (dossier_id) REFERENCES dossiers(id) ON DELETE CASCADE,
   FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+);
+
+-- Échéancier : une facture par mois, à la même date que le premier paiement
+CREATE TABLE dossier_invoices (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  dossier_id INT NOT NULL,
+  seq INT NOT NULL,
+  number VARCHAR(30) NOT NULL,
+  label VARCHAR(160) NOT NULL,
+  due_date DATE NOT NULL,
+  amount INT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_invoice (dossier_id, seq),
+  INDEX (due_date),
+  FOREIGN KEY (dossier_id) REFERENCES dossiers(id) ON DELETE CASCADE
+);
+
+-- Documents du client déposés dans le CRM (contrat, charte, logos, photos)
+CREATE TABLE client_files (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  prospect_id INT NULL,
+  dossier_id INT NULL,
+  category VARCHAR(20) NOT NULL DEFAULT 'document',
+  name VARCHAR(200) NOT NULL,
+  mime VARCHAR(120) NULL,
+  size INT NOT NULL DEFAULT 0,
+  path VARCHAR(255) NOT NULL,
+  uploaded_by INT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX (prospect_id), INDEX (dossier_id),
+  FOREIGN KEY (prospect_id) REFERENCES prospects(id) ON DELETE CASCADE,
+  FOREIGN KEY (dossier_id) REFERENCES dossiers(id) ON DELETE SET NULL,
+  FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE SET NULL
 );
 
 CREATE TABLE dossier_history (

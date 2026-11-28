@@ -6,7 +6,6 @@ export const ROLE_LABELS: Record<string, string> = {
   commercial_sedentaire: 'Commercial sédentaire',
   commercial_terrain: 'Commercial terrain',
   responsable_communication: 'Responsable communication',
-  responsable_technique: 'Responsable technique',
   charge_clientele: 'Chargé de clientèle',
   graphiste: 'Graphiste',
   community_manager: 'Community manager',

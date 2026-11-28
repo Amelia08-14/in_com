@@ -118,9 +118,7 @@ async function launchProduction(dossierId, byUserId) {
     if (d.signed_by && d.signed_by !== byUserId) {
       await notify(d.signed_by, `Paiement reçu pour ${d.client_name} (${fmt(d.amount)}) : la production démarre. Rien à faire de votre côté.`, '/dashboard/dossiers');
     }
-    if (!d.drive_url) {
-      await notifyRole('responsable_technique', `${d.client_name} a payé : créez son dossier Drive de références et collez le lien dans son dossier.`, '/dashboard/dossiers');
-    }
+
   }
   const quota = offer ? [offer.posts_month && `${offer.posts_month} posts`, offer.stories_month && `${offer.stories_month} stories`, offer.reels_month && `${offer.reels_month} reels`].filter(Boolean).join(', ') : '';
   for (const a of added) {
@@ -129,7 +127,7 @@ async function launchProduction(dossierId, byUserId) {
     await notify(a.id, `Nouveau client : ${d.client_name}${offer ? ` (formule ${offer.name})` : ''}${what}.${todo}`, a.role === 'charge_clientele' ? '/dashboard/dossiers' : '/dashboard/taches');
   }
   if (d.client_user_id) {
-    await notify(d.client_user_id, `Paiement reçu : la production de votre projet démarre. Vous validerez chaque contenu dans « À valider »${d.drive_url ? ' ; déposez vos références dans votre dossier partagé' : ''}.`, '/espace-client/projets');
+    await notify(d.client_user_id, `Paiement reçu : la production de votre projet démarre. Vous validerez chaque contenu dans « À valider » ; déposez vos logos, charte et photos dans « Mes documents ».`, '/espace-client/projets');
   }
   const hasCm = team.some((t) => t.role === 'community_manager') || added.some((a) => a.role === 'community_manager');
   if (hasCm) missing.splice(0, missing.length, ...missing.filter((r) => r !== ROLE_NAME.charge_clientele));
@@ -153,7 +151,7 @@ async function ensureGenerated() {
   await generateDailyTasks();
 }
 
-// Retard cumulé ≥ 3 jours de travail (en volume) → notification au responsable technique
+// Retard cumulé ≥ 3 jours de travail (en volume) → notification au responsable communication
 async function checkLateAlerts() {
   const rows = await q(
     `SELECT u.id, u.name, u.daily_capacity, COUNT(t.id) late FROM users u
@@ -162,7 +160,7 @@ async function checkLateAlerts() {
   for (const r of rows) {
     const msg = `Retard cumulé ≥ 3 jours pour ${r.name} (${r.late} tâches)`;
     const exists = await one('SELECT id FROM notifications WHERE message=? AND DATE(created_at)=CURDATE()', [msg]);
-    if (!exists) await notifyRole(['responsable_technique', 'admin'], msg, '/dashboard/equipe-gd');
+    if (!exists) await notifyRole(['responsable_communication', 'admin'], msg, '/dashboard/equipe-gd');
   }
 }
 
@@ -205,13 +203,15 @@ router.get('/:id(\\d+)', wrap(async (req, res) => {
   const t = await getTask(req.params.id);
   const versions = await q('SELECT v.*, u.name AS author FROM task_versions v LEFT JOIN users u ON u.id=v.created_by WHERE task_id=? ORDER BY version DESC', [t.id]);
   const history = await q('SELECT h.*, u.name AS user_name FROM task_history h LEFT JOIN users u ON u.id=h.user_id WHERE task_id=? ORDER BY h.created_at DESC', [t.id]);
-  const client = await one('SELECT p.name, p.specialty, p.documents_url, p.drive_url, o.name AS offer FROM prospects p LEFT JOIN offers o ON o.id=p.offer_id WHERE p.id=?', [t.prospect_id]);
-  res.json({ ...t, versions, history, client });
+  const client = await one('SELECT p.id, p.name, p.specialty, o.name AS offer FROM prospects p LEFT JOIN offers o ON o.id=p.offer_id WHERE p.id=?', [t.prospect_id]);
+  // Charte, logos et documents du client, déposés dans le CRM : le graphiste les ouvre depuis la tâche
+  const files = await q('SELECT id, category, name, mime, size, created_at FROM client_files WHERE prospect_id=? ORDER BY FIELD(category,\'charte\',\'logo\',\'photo\',\'document\',\'contrat\'), created_at DESC', [t.prospect_id]);
+  res.json({ ...t, versions, history, client, files: req.user.role === 'client' ? [] : files });
 }));
 
-// Créer une tâche manuellement (resp. technique / resp. communication)
+// Créer une tâche manuellement (responsable communication, direction)
 // Consigne précise donnée à un collaborateur, avec échéance (depuis Tâches ou depuis un dossier client)
-router.post('/', allow('responsable_technique', 'responsable_communication'), wrap(async (req, res) => {
+router.post('/', allow('responsable_communication'), wrap(async (req, res) => {
   const { assigned_to, type = 'conception', theme, brief, priority = 2, due_date, dossier_id } = req.body;
   let { prospect_id } = req.body;
   if (dossier_id && !prospect_id) prospect_id = (await one('SELECT prospect_id FROM dossiers WHERE id=?', [dossier_id]))?.prospect_id;
@@ -237,7 +237,7 @@ router.delete('/:id(\\d+)', allow(), wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-router.patch('/:id/brief', allow('responsable_technique', 'responsable_communication', 'charge_clientele'), wrap(async (req, res) => {
+router.patch('/:id/brief', allow('responsable_communication', 'charge_clientele'), wrap(async (req, res) => {
   await q('UPDATE tasks SET theme=COALESCE(?, theme), brief=COALESCE(?, brief), priority=COALESCE(?, priority) WHERE id=?',
     [req.body.theme ?? null, req.body.brief ?? null, req.body.priority ?? null, req.params.id]);
   res.json({ ok: true });
@@ -266,7 +266,7 @@ router.post('/:id/submit', wrap(async (req, res) => {
   await q("UPDATE tasks SET status='validation_technique', completed_at=NOW() WHERE id=?", [t.id]);
   // Ligne de reporting automatique : création ou modification
   await log(t.id, req.user.id, t.part === 'modification' ? 'modification' : 'creation', 'validation_technique', comment);
-  await notifyRole('responsable_technique', `À valider : ${t.theme || t.client_name} (V${v.n}). Validez ou demandez une modification avec une note.`, '/dashboard/validation');
+  await notifyRole('responsable_communication', `À valider : ${t.theme || t.client_name} (V${v.n}). Validez ou demandez une modification avec une note.`, '/dashboard/validation');
   res.json({ ok: true, version: v.n });
 }));
 
@@ -277,8 +277,8 @@ async function sendToModification(t, userId, note, by) {
   await notify(t.assigned_to, `Modification à faire (${t.client_name}) : ${note}. Déposez la version corrigée dans Mes tâches.`, '/dashboard/taches');
 }
 
-// Responsable technique : validation interne
-router.post('/:id/tech-review', allow('responsable_technique'), wrap(async (req, res) => {
+// Responsable communication : validation interne, avant le client
+router.post('/:id/tech-review', allow('responsable_communication'), wrap(async (req, res) => {
   const t = await getTask(req.params.id);
   if (t.status !== 'validation_technique') throw new HttpError(400, 'Pas en validation technique');
   if (t.assigned_to === req.user.id) throw new HttpError(403, 'On ne valide jamais sa propre conception');
@@ -328,8 +328,8 @@ router.post('/:id/publish', allow('community_manager'), wrap(async (req, res) =>
   res.json({ ok: true });
 }));
 
-// Responsable technique : réattribution forcée en cas critique de retard
-router.post('/:id/reassign', allow('responsable_technique'), wrap(async (req, res) => {
+// Responsable communication : réattribution forcée en cas critique de retard
+router.post('/:id/reassign', allow('responsable_communication'), wrap(async (req, res) => {
   const t = await getTask(req.params.id);
   const { user_id } = req.body;
   if (!user_id || Number(user_id) === t.assigned_to) throw new HttpError(400, 'Choisir un autre graphiste');
@@ -339,7 +339,7 @@ router.post('/:id/reassign', allow('responsable_technique'), wrap(async (req, re
   res.json({ ok: true });
 }));
 
-router.post('/generate', allow('responsable_technique'), wrap(async (req, res) => {
+router.post('/generate', allow('responsable_communication'), wrap(async (req, res) => {
   const n = await generateDailyTasks();
   res.json({ created: n });
 }));
@@ -392,7 +392,7 @@ router.get('/stats/me', wrap(async (req, res) => {
   res.json({ ...stats, byClient, daily });
 }));
 
-router.get('/stats/team', allow('responsable_technique', 'responsable_communication'), wrap(async (req, res) => {
+router.get('/stats/team', allow('responsable_communication'), wrap(async (req, res) => {
   const from = req.query.from || ymd(new Date(Date.now() - 29 * 864e5));
   const to = req.query.to || ymd();
   const gds = await q("SELECT id FROM users WHERE (role='graphiste' OR FIND_IN_SET('graphiste', extra_roles)) AND active=1");
@@ -406,15 +406,17 @@ router.get('/quotas', wrap(async (req, res) => {
   let filter = '';
   if (PROD_ROLES.includes(u.role)) { filter = 'AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=p.id AND ca.user_id=?)'; params.push(u.id); }
   res.json(await q(
-    `SELECT p.id, p.name, p.priority, o.name AS offer, o.posts_month, o.stories_month, p.documents_url, p.drive_url,
+    `SELECT p.id, p.name, p.priority, o.name AS offer, o.posts_month, o.stories_month,
+       (SELECT COUNT(*) FROM client_files f WHERE f.prospect_id=p.id) AS files_count,
+       (SELECT MAX(d.contract_no) FROM dossiers d WHERE d.prospect_id=p.id) AS contract_no,
        (SELECT COUNT(*) FROM tasks t WHERE t.prospect_id=p.id AND t.type='conception' AND t.status IN ('validee','publiee','validation_client','validation_technique') AND DATE_FORMAT(t.due_date,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m')) AS posts_done,
        (SELECT COUNT(*) FROM tasks t WHERE t.prospect_id=p.id AND t.type='story' AND t.status IN ('validee','publiee','validation_client','validation_technique') AND DATE_FORMAT(t.due_date,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m')) AS stories_done,
        (SELECT GROUP_CONCAT(CONCAT(u.name,' (',ca.role,')') SEPARATOR ', ') FROM client_assignments ca JOIN users u ON u.id=ca.user_id WHERE ca.prospect_id=p.id) AS team
      FROM prospects p LEFT JOIN offers o ON o.id=p.offer_id WHERE p.label='client' ${filter} ORDER BY p.priority, p.name`, params));
 }));
 
-// Responsable technique : attribuer un client à un GD
-router.post('/clients/:id/assign', allow('responsable_technique', 'responsable_communication'), wrap(async (req, res) => {
+// Responsable communication : attribuer un client à un GD
+router.post('/clients/:id/assign', allow('responsable_communication'), wrap(async (req, res) => {
   const { user_id, role = 'graphiste' } = req.body;
   if (role === 'graphiste') await q("DELETE FROM client_assignments WHERE prospect_id=? AND role='graphiste'", [req.params.id]);
   await q('INSERT IGNORE INTO client_assignments (prospect_id, user_id, role, assigned_by) VALUES (?,?,?,?)', [req.params.id, user_id, role, req.user.id]);
@@ -426,3 +428,4 @@ router.post('/clients/:id/assign', allow('responsable_technique', 'responsable_c
 module.exports = router;
 module.exports.generateDailyTasks = generateDailyTasks;
 module.exports.launchProduction = launchProduction;
+module.exports.ensureGenerated = ensureGenerated;

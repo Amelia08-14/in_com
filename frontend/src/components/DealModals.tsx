@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Modal, useAction } from '@/components/ui';
 import { api } from '@/lib/api';
-import SignFields, { EMPTY_SIGN, signBody, signReady, type Sign } from '@/components/SignFields';
+import SignFields, { EMPTY_SIGN, SignedResult, signBody, signReady, type Sign } from '@/components/SignFields';
 
 export function ScheduleModal({ deal, onClose, onDone }: { deal: any; onClose: () => void; onDone: () => void }) {
   const run = useAction();
@@ -37,12 +37,17 @@ export function OutcomeModal({ deal, onClose, onDone }: { deal: any; onClose: ()
   const [at, setAt] = useState('');
   const [notes, setNotes] = useState('');
   const [sign, setSign] = useState<Sign>(EMPTY_SIGN);
+  const [signed, setSigned] = useState<any>(null);
   const ok = outcome && (outcome !== 'reprogrammer' || at) && (outcome !== 'gagne' || signReady(sign));
   const OPTS: [string, string][] = [['reprogrammer', 'Nouvelle date'], ['gagne', 'Client signé'], ['perdu', 'Perdu'], ['a_relancer', 'À relancer']];
   return (
     <Modal title={`Issue — ${deal.prospect_name}`} onClose={onClose} wide={outcome === 'gagne'}
-      footer={<><button className="btn btn-ghost" onClick={onClose}>Annuler</button>
-        <button className="btn btn-primary" disabled={!ok} onClick={() => run(() => api(`/deals/${deal.id}/outcome`, { body: { outcome, scheduled_at: at, notes, ...(outcome === 'gagne' ? signBody(sign) : {}) } }), outcome === 'gagne' ? 'Client signé : dossier créé, le recouvrement encaisse' : 'Issue enregistrée dans votre reporting', () => { onDone(); onClose(); })}>Enregistrer</button></>}>
+      footer={signed ? <button className="btn btn-dark" onClick={onClose}>Fermer</button> : <><button className="btn btn-ghost" onClick={onClose}>Annuler</button>
+        <button className="btn btn-primary" disabled={!ok} onClick={() => run(async () => {
+          const r = await api(`/deals/${deal.id}/outcome`, { body: { outcome, scheduled_at: at, notes, ...(outcome === 'gagne' ? signBody(sign) : {}) } });
+          if (r.signed) setSigned(r.signed);
+        }, outcome === 'gagne' ? 'Client signé : dossier créé, le recouvrement encaisse' : 'Issue enregistrée dans votre reporting', () => { onDone(); if (outcome !== 'gagne') onClose(); })}>Enregistrer</button></>}>
+      {signed ? <SignedResult signed={signed} /> : <>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         {OPTS.map(([v, l]) => (
           <button key={v} className={`btn btn-sm ${outcome === v ? 'btn-dark' : 'btn-ghost'}`} onClick={() => setOutcome(v)}>{l}</button>
@@ -52,6 +57,7 @@ export function OutcomeModal({ deal, onClose, onDone }: { deal: any; onClose: ()
       {outcome === 'gagne' && <SignFields value={sign} onChange={setSign} />}
       {outcome === 'a_relancer' && <div className="notice">Le deal repart dans Deals, chez le commercial qui l’a créé.</div>}
       <label className="field"><span>Notes</span><textarea className="textarea" value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
+      </>}
     </Modal>
   );
 }

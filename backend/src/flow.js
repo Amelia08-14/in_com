@@ -2,8 +2,11 @@
 // 1. Demande → un commercial responsable   2. Signature → dossier unique   3. Paiement → production
 // 4. Production terminée → dossier livré   5. Extra payé → tâche de production
 // Chaque étape prévient la personne qui doit agir ensuite, avec ce qu'elle doit faire.
+const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const { q, one } = require('./db');
 const { notify, notifyRole, ymd, HttpError } = require('./util');
+const { sendAccessEmail } = require('./mailer');
 
 const OPEN_TASKS = ['a_faire', 'en_cours', 'validation_technique', 'validation_client', 'modification_demandee'];
 const SERVICE_TYPES = ['abonnement', 'graphisme', 'photo_video', 'developpement', 'media_buying', 'evenementiel'];
@@ -114,11 +117,97 @@ async function saveCustomOffer(d, c = {}) {
 // Une formule sur mesure a-t-elle un contenu (quotas ou services) ?
 const hasCustom = (c) => !!c && (int(c.posts_month) + int(c.stories_month) + int(c.reels_month) > 0 || (Array.isArray(c.items) && c.items.some((i) => i.service_id || String(i.label || '').trim())));
 
+// ───────── Numéro de contrat ─────────
+// Un seul compteur pour toute l'équipe (bureau et terrain) : dernier numéro + 1. Le commercial peut saisir
+// le numéro écrit sur le contrat papier ; s'il est déjà pris, le CRM le refuse et donne le prochain libre.
+async function nextContractNo() {
+  const r = await one('SELECT MAX(contract_no) n FROM dossiers');
+  return (Number(r?.n) || 0) + 1;
+}
+
+async function setContractNo(dossierId, wanted = null) {
+  if (wanted !== null && wanted !== undefined && String(wanted).trim() !== '') {
+    const n = parseInt(wanted, 10);
+    if (!(n > 0)) throw new HttpError(400, 'Numéro de contrat invalide');
+    const taken = await one('SELECT d.id, p.name FROM dossiers d JOIN prospects p ON p.id=d.prospect_id WHERE d.contract_no=? AND d.id<>?', [n, dossierId]);
+    if (taken) throw new HttpError(409, `Le contrat N° ${n} est déjà attribué à ${taken.name}. Prochain numéro libre : ${await nextContractNo()}.`);
+    await q('UPDATE dossiers SET contract_no=? WHERE id=?', [n, dossierId]);
+    return n;
+  }
+  const cur = await one('SELECT contract_no FROM dossiers WHERE id=?', [dossierId]);
+  if (cur?.contract_no) return cur.contract_no;
+  // Deux signatures au même instant : le second prend le numéro suivant
+  for (let i = 0; i < 5; i++) {
+    const n = await nextContractNo();
+    try {
+      await q('UPDATE dossiers SET contract_no=? WHERE id=? AND contract_no IS NULL', [n, dossierId]);
+      return n;
+    } catch (e) { if (e.code !== 'ER_DUP_ENTRY') throw e; }
+  }
+  throw new HttpError(409, 'Numéro de contrat indisponible, réessayez');
+}
+
+// ───────── Accès client ─────────
+// À la signature, le client reçoit son compte (espace client) avec un mot de passe temporaire,
+// à changer à la première connexion. Il suit ses projets, valide ses contenus, voit ses factures et dépose ses documents.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+function tempPassword() {
+  const b = crypto.randomBytes(10);
+  return Array.from(b, (x) => ALPHABET[x % ALPHABET.length]).join('');
+}
+
+// reset : nouveau mot de passe temporaire pour un compte existant (client qui l'a perdu ou jamais reçu)
+async function ensureClientAccount(prospectId, { email: given = null, reset = false } = {}) {
+  const p = await one('SELECT * FROM prospects WHERE id=?', [prospectId]);
+  if (!p) throw new HttpError(404, 'Fiche introuvable');
+  let email = String(given || '').toLowerCase().trim();
+  if (email && !EMAIL_RE.test(email)) throw new HttpError(400, 'Adresse e-mail du client invalide');
+  if (email && email !== p.email) await q('UPDATE prospects SET email=? WHERE id=?', [email, p.id]);
+  let user = p.client_user_id ? await one('SELECT id, name, email, role, last_login_at FROM users WHERE id=?', [p.client_user_id]) : null;
+  if (user && !reset) return { status: 'exists', email: user.email };
+  if (!email) email = user?.email || String(p.email || '').toLowerCase().trim();
+  if (!EMAIL_RE.test(email)) return { status: 'no_email' };
+  if (!user) {
+    const same = await one('SELECT id, name, email, role FROM users WHERE email=?', [email]);
+    if (same && same.role !== 'client') throw new HttpError(409, 'Cet e-mail appartient à un membre de l’équipe : indiquez l’e-mail du client');
+    if (same) {
+      // Le client avait déjà un compte (inscrit sur le site) : on le rattache simplement à sa fiche
+      await q('UPDATE prospects SET client_user_id=? WHERE id=?', [same.id, p.id]);
+      if (!reset) return { status: 'linked', email };
+      user = same;
+    }
+  }
+  const password = tempPassword();
+  const hash = await bcrypt.hash(password, 10);
+  let status = 'reset';
+  if (!user) {
+    const r = await q(
+      "INSERT INTO users (name, email, password_hash, must_change_password, role, account_type, company, phone, address) VALUES (?,?,?,1,'client','entreprise',?,?,?)",
+      [String(p.contact_name || p.name).slice(0, 120), email, hash, p.name, p.phone || null, p.address || null]);
+    await q('UPDATE prospects SET client_user_id=? WHERE id=?', [r.insertId, p.id]);
+    user = { id: r.insertId, name: p.contact_name || p.name, email };
+    status = 'created';
+  } else {
+    await q('UPDATE users SET password_hash=?, must_change_password=1, active=1 WHERE id=?', [hash, user.id]);
+  }
+  const emailed = await sendAccessEmail({ name: user.name, email }, password);
+  return { status, email, password, emailed };
+}
+
 // ───────── 2. Signature : un seul geste, depuis le reporting, un deal ou un devis ─────────
 // Exige la formule et les documents ; un dossier déjà signé et pas encore payé est réutilisé (pas de doublon).
-async function signClient(prospectId, userId, { documents_url, offer_id, service_type, custom = null, extras = null, cartId = null, engagement_months = null } = {}) {
+async function signClient(prospectId, userId, { documents_url, offer_id, service_type, custom = null, extras = null, cartId = null, engagement_months = null, file_ids = null, contract_no = null, client_email = null } = {}) {
   const docs = String(documents_url || '').trim();
-  if (!docs) throw new HttpError(400, 'Documents obligatoires pour un client signé (lien Drive ou photos : contrat, registre de commerce, agrément)');
+  const files = [].concat(file_ids || []).map(Number).filter(Boolean);
+  if (!docs && !files.length) throw new HttpError(400, 'Documents obligatoires pour un client signé : ajoutez la photo ou le PDF du contrat (et registre de commerce, agrément)');
+  if (contract_no && String(contract_no).trim()) {
+    // Numéro déjà pris : refusé avant tout enregistrement
+    const n = parseInt(contract_no, 10);
+    if (!(n > 0)) throw new HttpError(400, 'Numéro de contrat invalide');
+    const taken = await one("SELECT p.name FROM dossiers d JOIN prospects p ON p.id=d.prospect_id WHERE d.contract_no=? AND NOT (d.prospect_id=? AND d.status='signe')", [n, prospectId]);
+    if (taken) throw new HttpError(409, `Le contrat N° ${n} est déjà attribué à ${taken.name}. Prochain numéro libre : ${await nextContractNo()}.`);
+  }
   if (!offer_id) throw new HttpError(400, 'Choisissez la formule signée : un pack ou une formule sur mesure');
   const p = await one('SELECT * FROM prospects WHERE id=?', [prospectId]);
   if (!p) throw new HttpError(404, 'Fiche introuvable');
@@ -143,7 +232,7 @@ async function signClient(prospectId, userId, { documents_url, offer_id, service
   const once = sur ? 0 : services.reduce((s, i) => s + i.total, 0) + extraItems.reduce((s, i) => s + i.total, 0);
   const amount = (offer ? offer.price_month : 0) + once;
 
-  await q("UPDATE prospects SET label='client', documents_url=?, offer_id=COALESCE(?, offer_id) WHERE id=?", [docs, offer?.id || null, prospectId]);
+  await q("UPDATE prospects SET label='client', documents_url=COALESCE(NULLIF(?, ''), documents_url), offer_id=COALESCE(?, offer_id) WHERE id=?", [docs, offer?.id || null, prospectId]);
   const title = `${p.name} · ${offer ? `Formule ${offer.name}` : 'Formule sur mesure'}`;
   const existing = await one("SELECT id FROM dossiers WHERE prospect_id=? AND status='signe' ORDER BY id DESC LIMIT 1", [prospectId]);
   let dossierId;
@@ -158,6 +247,10 @@ async function signClient(prospectId, userId, { documents_url, offer_id, service
     dossierId = r.insertId;
     await logDossier(dossierId, userId, 'signe', cart ? `Signature commerciale · devis ${cart.code}` : 'Signature commerciale');
   }
+  const contractNo = await setContractNo(dossierId, contract_no);
+  // Photos et PDF du contrat déposés pendant la signature : rattachés au client et à son dossier
+  const { attachPending } = require('./routes/files');
+  await attachPending(files, prospectId, dossierId, userId);
   let customAmount = 0;
   if (sur) {
     // La formule sur mesure devient la formule du dossier (ses services sont enregistrés avec elle)
@@ -187,6 +280,12 @@ async function signClient(prospectId, userId, { documents_url, offer_id, service
     }
   }
   await markLeadHandled(prospectId);
+  // Accès à l'espace client : créé tout de suite, envoyé par e-mail (et affiché au commercial pour le transmettre)
+  let access = null;
+  try { access = await ensureClientAccount(prospectId, { email: client_email }); } catch (e) { access = { status: 'error', error: e.message }; }
+  if (access.status === 'no_email') {
+    await notify(userId, `${p.name} : ajoutez l’e-mail du client dans son dossier pour lui créer son accès à l’espace client.`, '/dashboard/dossiers');
+  }
   if (offer || sur) {
     await notifyRole(['recouvrement', 'responsable_communication'],
       `Encaisser : ${p.name}, ${offer ? `formule ${offer.name}` : 'formule sur mesure'}, ${fmt(sur ? customAmount : amount)}. Confirmez le paiement dans le dossier : la production démarre aussitôt.`, '/dashboard/dossiers');
@@ -194,11 +293,11 @@ async function signClient(prospectId, userId, { documents_url, offer_id, service
     await notifyRole('responsable_communication',
       `Signé : ${p.name}, formule sur mesure. Définissez-la dans le dossier (quotas, services, prix), puis le paiement pourra être confirmé.`, '/dashboard/dossiers');
   }
-  return dossierId;
+  return { dossierId, contractNo, access };
 }
 
 // ───────── 5. Tâche de production pour un service ponctuel (devis, formule sur mesure, extra) ─────────
-// Le métier est déduit du nom du service ; le responsable technique peut réattribuer.
+// Le métier est déduit du nom du service ; le responsable communication peut réattribuer.
 function serviceJob(label) {
   const s = String(label).toLowerCase();
   if (/shooting|photo/.test(s)) return { role: 'photographe', type: 'photo' };
@@ -221,7 +320,7 @@ async function createServiceTask({ prospectId, dossierId, label, quantity = 1, b
     if (who) await q('INSERT IGNORE INTO client_assignments (prospect_id, user_id, role, assigned_by) VALUES (?,?,?,?)', [prospectId, who.id, job.role, byUserId]);
   }
   if (!who) {
-    await notifyRole(['responsable_technique', 'admin'], `${origin} à produire pour ${p?.name} : ${label}. Aucun ${job.role} disponible, créez la tâche à la main.`, '/dashboard/taches');
+    await notifyRole(['responsable_communication', 'admin'], `${origin} à produire pour ${p?.name} : ${label}. Aucun ${job.role} disponible, créez la tâche à la main.`, '/dashboard/taches');
     return null;
   }
   const theme = `${quantity > 1 ? `${quantity} × ` : ''}${label} · ${p?.name}`.slice(0, 200);
@@ -285,6 +384,6 @@ async function checkDeliveryForProspect(prospectId) {
 }
 
 module.exports = {
-  OPEN_TASKS, SERVICE_TYPES, fmt, saveCustomOffer, hasCustom, parseItems, saveItems, pickCommercial, newLead, markLeadHandled, cartStep, logDossier,
+  OPEN_TASKS, SERVICE_TYPES, fmt, nextContractNo, setContractNo, ensureClientAccount, saveCustomOffer, hasCustom, parseItems, saveItems, pickCommercial, newLead, markLeadHandled, cartStep, logDossier,
   signClient, serviceJob, createServiceTask, reopenDossier, checkDelivery, checkDeliveryForProspect,
 };

@@ -159,3 +159,15 @@ Ajouter dans `crontab -e`, pour une sauvegarde chaque nuit à 3 h :
 ```
 0 3 * * * mysqldump -u incom -p'MOT-DE-PASSE' incom_crm | gzip > /var/backups/incom-$(date +\%F).sql.gz
 ```
+
+## Documents des clients (migration 014)
+
+Les contrats, logos et photos déposés dans le CRM sont enregistrés sur le serveur, dans `backend/uploads/` (ou le dossier indiqué par `UPLOAD_DIR` dans `.env`), jamais dans Git. Les sauvegarder avec la base, par exemple chaque nuit à 3 h 30 :
+
+```
+30 3 * * * tar czf /var/backups/incom-fichiers-$(date +\%F).tar.gz -C /var/www/incom/backend uploads
+```
+
+Nginx doit accepter les fichiers de 25 Mo : `client_max_body_size 30m;` (voir `nginx-incom.conf`), puis `sudo nginx -t && sudo systemctl reload nginx`.
+
+Mise à jour vers cette version : appliquer `database/migrations/014_retours_responsables.sql` sur la base de production (après une sauvegarde), puis redémarrer l'API. Les comptes « Responsable technique » deviennent « Responsable communication ». Le fuseau horaire de l'Algérie est fixé par l'API elle-même (rien à régler sur le serveur).

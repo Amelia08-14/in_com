@@ -54,9 +54,9 @@ export default function ContactForm() {
         <span>Formule qui vous intéresse</span>
         <select className="input" name="offer" value={offer} onChange={(e) => setOffer(e.target.value)}>
           <option value="">Je ne sais pas encore</option>
-          <option value="essentiel">Essentiel</option>
-          <option value="pro">Pro</option>
-          <option value="premium">Premium</option>
+          <option value="essentiel">Offre 1 · Visibilité</option>
+          <option value="pro">Offre 2 · Fidélisation</option>
+          <option value="premium">Offre 3 · Croissance</option>
           <option value="sur_devis">Prestation sur devis</option>
         </select>
       </label>

@@ -3,7 +3,7 @@ const router = require('express').Router();
 const { q, one } = require('../db');
 const { allow, COMMERCIAL } = require('../auth');
 const { notify, notifyRole, wrap, HttpError } = require('../util');
-const { signClient, markLeadHandled } = require('../flow');
+const { signClient, markLeadHandled, nextContractNo } = require('../flow');
 
 const MANAGERS = ['admin', 'responsable_commercial'];
 const isManager = (u) => MANAGERS.includes(u.role);
@@ -45,10 +45,11 @@ const PROSPECT_STATS = `
   (SELECT COUNT(*) FROM reports r WHERE r.prospect_id=p.id AND r.channel='visite') AS visits,
   (SELECT COUNT(*) FROM reports r WHERE r.prospect_id=p.id AND r.reason LIKE 'relance%') AS relances,
   (SELECT COUNT(*) FROM deals d WHERE d.prospect_id=p.id) AS deals_count,
-  (SELECT MAX(r.created_at) FROM reports r WHERE r.prospect_id=p.id) AS last_contact`;
+  (SELECT MAX(r.created_at) FROM reports r WHERE r.prospect_id=p.id) AS last_contact,
+  (SELECT MAX(d.contract_no) FROM dossiers d WHERE d.prospect_id=p.id) AS contract_no`;
 
 // ───────── Univers ─────────
-router.get('/prospects', allow(...COMMERCIAL, 'responsable_communication', 'charge_clientele', 'responsable_technique'), wrap(async (req, res) => {
+router.get('/prospects', allow(...COMMERCIAL, 'responsable_communication', 'charge_clientele'), wrap(async (req, res) => {
   const { label, sector_id, search, source } = req.query;
   const where = ['1=1'];
   const params = [];
@@ -64,7 +65,7 @@ router.get('/prospects', allow(...COMMERCIAL, 'responsable_communication', 'char
   const rows = await q(
     `SELECT p.*, s.name AS sector, o.name AS offer, ${PROSPECT_STATS}
      FROM prospects p LEFT JOIN sectors s ON s.id=p.sector_id LEFT JOIN offers o ON o.id=p.offer_id
-     WHERE ${where.join(' AND ')} ORDER BY p.updated_at DESC LIMIT 500`, params);
+     WHERE ${where.join(' AND ')} ORDER BY ${req.query.sort === 'contract' ? 'contract_no IS NULL, contract_no DESC,' : ''} p.updated_at DESC LIMIT 500`, params);
   res.json(rows);
 }));
 
@@ -73,12 +74,12 @@ router.get('/prospects/lookup', allow(...COMMERCIAL), wrap(async (req, res) => {
   const name = (req.query.name || '').trim();
   if (name.length < 2) return res.json([]);
   const rows = await q(
-    `SELECT p.id, p.name, p.phone, p.label, s.name AS sector, p.sector_id, ${PROSPECT_STATS}
+    `SELECT p.id, p.name, p.phone, p.email, p.label, s.name AS sector, p.sector_id, ${PROSPECT_STATS}
      FROM prospects p LEFT JOIN sectors s ON s.id=p.sector_id WHERE p.name LIKE ? ORDER BY p.name LIMIT 8`, [`%${name}%`]);
   res.json(rows);
 }));
 
-router.get('/prospects/:id', allow(...COMMERCIAL, 'responsable_communication', 'charge_clientele', 'responsable_technique'), wrap(async (req, res) => {
+router.get('/prospects/:id', allow(...COMMERCIAL, 'responsable_communication', 'charge_clientele'), wrap(async (req, res) => {
   await scopeProspect(req.user, req.params.id);
   const p = await one(
     `SELECT p.*, s.name AS sector, o.name AS offer, ${PROSPECT_STATS}
@@ -137,8 +138,9 @@ router.post('/reports', allow('commercial_sedentaire', 'commercial_terrain', 're
   if (!reason) throw new HttpError(400, 'Raison obligatoire');
   if (!REASONS.includes(reason)) throw new HttpError(400, 'Raison inconnue');
   // « Client signé » : formule et documents exigés avant tout enregistrement
-  if (reason === 'signe' && (!documents_url || !req.body.offer_id)) {
-    throw new HttpError(400, !documents_url ? 'Documents obligatoires pour un client signé (lien Drive ou photos : contrat, registre de commerce, agrément)'
+  const hasDocs = !!documents_url || (Array.isArray(req.body.file_ids) && req.body.file_ids.length > 0);
+  if (reason === 'signe' && (!hasDocs || !req.body.offer_id)) {
+    throw new HttpError(400, !hasDocs ? 'Documents obligatoires pour un client signé : ajoutez la photo ou le PDF du contrat'
       : 'Choisissez la formule signée : un pack ou une formule sur mesure');
   }
 
@@ -166,6 +168,7 @@ router.post('/reports', allow('commercial_sedentaire', 'commercial_terrain', 're
   await markLeadHandled(pid);
 
   const effects = [];
+  let signed = null;
   // Règles automatiques du CRM
   // Passage automatique en Qualifié (une seule fois, tant que la fiche est encore « Prospect »)
   const visits = await one("SELECT COUNT(*) n FROM reports WHERE prospect_id=? AND channel='visite'", [pid]);
@@ -195,10 +198,10 @@ router.post('/reports', allow('commercial_sedentaire', 'commercial_terrain', 're
     effects.push('Deal bureau créé et attribué : à programmer');
   }
   if (reason === 'signe') {
-    await signClient(pid, u.id, { documents_url, offer_id: req.body.offer_id, service_type: req.body.service_type, custom: req.body.custom, extras: req.body.extras, engagement_months: req.body.engagement_months });
-    effects.push('Client signé : dossier créé. Le recouvrement confirme le paiement, puis la production démarre toute seule. Vous serez prévenu.');
+    signed = await signClient(pid, u.id, { documents_url, offer_id: req.body.offer_id, service_type: req.body.service_type, custom: req.body.custom, extras: req.body.extras, engagement_months: req.body.engagement_months, file_ids: req.body.file_ids, contract_no: req.body.contract_no, client_email: req.body.client_email });
+    effects.push(`Client signé : contrat N° ${signed.contractNo}, dossier créé. Le recouvrement confirme le paiement, puis la production démarre toute seule. Vous serez prévenu.`);
   }
-  res.json({ ok: true, prospect_id: pid, effects });
+  res.json({ ok: true, prospect_id: pid, effects, signed });
 }));
 
 router.get('/reports', allow(...COMMERCIAL), wrap(async (req, res) => {
@@ -292,8 +295,9 @@ router.post('/deals/:id/outcome', allow(...COMMERCIAL), wrap(async (req, res) =>
   if (!deal) throw new HttpError(404, 'Deal introuvable');
   if (!isManager(req.user) && deal.assigned_to !== req.user.id) throw new HttpError(403, 'Deal non attribué');
   if (!['reprogrammer', 'gagne', 'perdu', 'a_relancer'].includes(outcome)) throw new HttpError(400, 'Issue invalide');
-  if (outcome === 'gagne' && (!documents_url || !req.body.offer_id)) {
-    throw new HttpError(400, !documents_url ? 'Documents obligatoires pour un client signé' : 'Choisissez la formule signée : un pack ou une formule sur mesure');
+  const hasDocs = !!documents_url || (Array.isArray(req.body.file_ids) && req.body.file_ids.length > 0);
+  if (outcome === 'gagne' && (!hasDocs || !req.body.offer_id)) {
+    throw new HttpError(400, !hasDocs ? 'Documents obligatoires pour un client signé : ajoutez la photo ou le PDF du contrat' : 'Choisissez la formule signée : un pack ou une formule sur mesure');
   }
   if (outcome === 'reprogrammer') {
     if (!scheduled_at) throw new HttpError(400, 'Nouvelle date obligatoire');
@@ -306,12 +310,24 @@ router.post('/deals/:id/outcome', allow(...COMMERCIAL), wrap(async (req, res) =>
   await q("INSERT INTO reports (user_id, prospect_id, channel, reason, entry_type, outcome, notes, documents_url) VALUES (?,?,?, 'issue_deal', 'deal', ?, ?, ?)",
     [req.user.id, deal.prospect_id, channel, outcome, notes || null, documents_url || null]);
   await markLeadHandled(deal.prospect_id);
-  if (outcome === 'gagne') await signClient(deal.prospect_id, req.user.id, { documents_url, offer_id: req.body.offer_id, service_type: req.body.service_type, custom: req.body.custom, extras: req.body.extras, engagement_months: req.body.engagement_months });
+  const signed = outcome === 'gagne' ? await signClient(deal.prospect_id, req.user.id, { documents_url, offer_id: req.body.offer_id, service_type: req.body.service_type, custom: req.body.custom, extras: req.body.extras, engagement_months: req.body.engagement_months, file_ids: req.body.file_ids, contract_no: req.body.contract_no, client_email: req.body.client_email }) : null;
   if (outcome === 'a_relancer' && deal.created_by !== req.user.id) {
     const p = await one('SELECT name FROM prospects WHERE id=?', [deal.prospect_id]);
     await notify(deal.created_by, `Deal à relancer : ${p?.name}. Rappelez le prospect et programmez une nouvelle date dans Deals.`, '/dashboard/deals');
   }
-  res.json({ ok: true });
+  res.json({ ok: true, signed });
+}));
+
+// ───────── Numéros de contrat ─────────
+// Le dernier contrat signé et le prochain numéro libre : le commercial sur le terrain sait quel numéro écrire
+// sur le contrat papier, et le CRM le reprend tout seul à la déclaration de la signature.
+router.get('/contracts/last', wrap(async (req, res) => {
+  if (req.user.role === 'client') throw new HttpError(403, 'Accès refusé');
+  const recent = await q(
+    `SELECT d.contract_no, d.id AS dossier_id, d.created_at, p.name AS client_name, u.name AS signed_by_name
+     FROM dossiers d JOIN prospects p ON p.id=d.prospect_id LEFT JOIN users u ON u.id=d.signed_by
+     WHERE d.contract_no IS NOT NULL ORDER BY d.contract_no DESC LIMIT 5`);
+  res.json({ last: recent[0] || null, recent, next: await nextContractNo() });
 }));
 
 // ───────── Calendrier ─────────

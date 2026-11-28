@@ -9,3 +9,4 @@ next-env.d.ts
 *.tsbuildinfo
 .hallmark/
 .env.production.local
+uploads/

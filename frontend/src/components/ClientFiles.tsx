@@ -1,0 +1,115 @@
+'use client';
+// Documents du client, déposés dans le CRM (plus de lien Drive) : contrat, charte graphique, logos, photos.
+// Le client les dépose depuis son espace ; toute l'équipe qui suit le client peut en ajouter et les ouvrir.
+import { useRef, useState } from 'react';
+import { useData, useToast } from '@/components/ui';
+import { api, fmtDate, fmtSize, openFile, uploadFile, type FileRow } from '@/lib/api';
+import { useMe } from '@/lib/me';
+
+export const FILE_CATEGORIES: [string, string][] = [
+  ['charte', 'Charte graphique'], ['logo', 'Logos'], ['photo', 'Photos et visuels'], ['contrat', 'Contrat et documents officiels'], ['document', 'Autres documents'],
+];
+const LABEL = Object.fromEntries(FILE_CATEGORIES);
+
+function FileItem({ f, canDelete, onDelete }: { f: FileRow; canDelete: boolean; onDelete: () => void }) {
+  const toast = useToast();
+  const icon = /image/.test(f.mime || '') ? 'IMG' : /pdf/.test(f.mime || '') ? 'PDF' : (f.name.split('.').pop() || 'DOC').slice(0, 4).toUpperCase();
+  return (
+    <li className="file-item">
+      <button type="button" className="file-open" onClick={() => openFile(f).catch((e) => toast(e.message, true))}>
+        <span className="file-ico" aria-hidden="true">{icon}</span>
+        <span className="file-name"><b>{f.name}</b><small>{fmtSize(f.size)}{f.created_at ? ` · ${fmtDate(f.created_at)}` : ''}{f.uploaded_by_name ? ` · ${f.uploaded_by_role === 'client' ? 'déposé par le client' : f.uploaded_by_name}` : ''}</small></span>
+      </button>
+      {canDelete && <button type="button" className="btn btn-ghost btn-xs danger-text" onClick={onDelete}>Retirer</button>}
+    </li>
+  );
+}
+
+export default function ClientFiles({ prospectId, dossierId, title = 'Documents du client', hint, compact }: { prospectId?: number | null; dossierId?: number | null; title?: string; hint?: string; compact?: boolean }) {
+  const me = useMe();
+  const toast = useToast();
+  const isClient = me.role === 'client';
+  const path = isClient ? '/files' : prospectId ? `/files?prospect_id=${prospectId}` : null;
+  const { data: files, reload } = useData<FileRow[]>(path, [prospectId]);
+  const [category, setCategory] = useState(isClient ? 'logo' : 'charte');
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const manager = ['admin', 'responsable_communication', 'responsable_commercial'].includes(me.role);
+
+  const send = async (list: FileList | null) => {
+    if (!list?.length) return;
+    setBusy(true);
+    let ok = 0;
+    for (const file of Array.from(list)) {
+      try { await uploadFile(file, { prospect_id: isClient ? undefined : prospectId, dossier_id: dossierId, category }); ok++; } catch (e) { toast((e as Error).message, true); }
+    }
+    setBusy(false);
+    if (input.current) input.current.value = '';
+    if (ok) { toast(ok > 1 ? `${ok} documents ajoutés` : 'Document ajouté'); reload(); }
+  };
+  const remove = (f: FileRow) => {
+    if (!confirm(`Retirer « ${f.name} » ?`)) return;
+    api(`/files/${f.id}`, { method: 'DELETE' }).then(() => { toast('Document retiré'); reload(); }).catch((e) => toast(e.message, true));
+  };
+  // Le client dépose ses documents ; côté équipe, il faut connaître la fiche du client
+  const canUpload = isClient || !!prospectId;
+  const groups = FILE_CATEGORIES.map(([k]) => [k, (files || []).filter((f) => f.category === k)] as const).filter(([, l]) => l.length);
+
+  return (
+    <div className={`files-card ${compact ? 'compact' : ''}`}>
+      <div className="files-head">
+        <div><h3>{title}</h3>{hint && <p>{hint}</p>}</div>
+        {canUpload && (
+          <div className="files-add">
+            <select className="select" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Type de document">
+              {FILE_CATEGORIES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+            <label className={`btn btn-dark btn-sm ${busy ? 'disabled' : ''}`}>
+              {busy ? 'Envoi…' : '+ Ajouter'}
+              <input ref={input} type="file" multiple hidden disabled={busy} onChange={(e) => send(e.target.files)}
+                accept="image/*,application/pdf,.ai,.psd,.eps,.svg,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt" />
+            </label>
+          </div>
+        )}
+      </div>
+      {!path ? <p className="muted-line">Les documents s’ajoutent une fois la fiche du client créée.</p> : !files ? <p className="muted-line">Chargement…</p> : files.length === 0 ? (
+        <p className="muted-line">{isClient ? 'Aucun document pour l’instant. Ajoutez vos logos, votre charte graphique et vos photos : votre équipe les retrouve aussitôt.' : 'Aucun document pour l’instant. Le client peut aussi les déposer depuis son espace.'}</p>
+      ) : groups.map(([k, list]) => (
+        <div key={k} className="files-group">
+          <small>{LABEL[k]}</small>
+          <ul>{list.map((f) => <FileItem key={f.id} f={f} canDelete={f.uploaded_by === me.id || manager} onDelete={() => remove(f)} />)}</ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Pièces jointes d'une signature : déposées avant que le dossier existe, rattachées à l'enregistrement
+export function PendingFiles({ value, onChange }: { value: FileRow[]; onChange: (v: FileRow[]) => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const send = async (list: FileList | null) => {
+    if (!list?.length) return;
+    setBusy(true);
+    const added: FileRow[] = [];
+    for (const file of Array.from(list)) {
+      try { added.push(await uploadFile(file, { category: 'contrat' })); } catch (e) { toast((e as Error).message, true); }
+    }
+    setBusy(false);
+    onChange([...value, ...added]);
+  };
+  return (
+    <div className="pending-files">
+      <label className={`btn btn-ghost btn-sm ${busy ? 'disabled' : ''}`}>
+        {busy ? 'Envoi…' : value.length ? '+ Ajouter une photo ou un PDF' : 'Prendre en photo ou joindre le contrat'}
+        <input type="file" multiple hidden disabled={busy} accept="image/*,application/pdf" onChange={(e) => { send(e.target.files); e.target.value = ''; }} />
+      </label>
+      {value.length > 0 && (
+        <ul>{value.map((f) => (
+          <li key={f.id}><span>✓ {f.name} <small>{fmtSize(f.size)}</small></span>
+            <button type="button" className="btn btn-ghost btn-xs" onClick={() => { api(`/files/${f.id}`, { method: 'DELETE' }).catch(() => {}); onChange(value.filter((x) => x.id !== f.id)); }}>Retirer</button></li>
+        ))}</ul>
+      )}
+    </div>
+  );
+}

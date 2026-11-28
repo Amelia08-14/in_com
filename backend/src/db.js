@@ -12,6 +12,10 @@ const pool = mysql.createPool({
   timezone: '+01:00',
 });
 
+// Même fuseau partout (Algérie, UTC+1) : CURDATE() côté MySQL et les dates côté Node donnent le même « aujourd'hui »,
+// même si le serveur est réglé en UTC. Sans cela, les tâches du jour et les retards sont décalés entre minuit et 1 h.
+pool.pool.on('connection', (c) => c.query("SET time_zone = '+01:00'"));
+
 async function q(sql, params = []) {
   const [rows] = await pool.query(sql, params);
   return rows;

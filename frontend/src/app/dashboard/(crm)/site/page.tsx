@@ -8,7 +8,7 @@ import { api, fmtDA } from '@/lib/api';
 function OfferModal({ offer, onClose, onDone }: { offer?: any; onClose: () => void; onDone: () => void }) {
   const run = useAction();
   const [f, setF] = useState<any>(offer ? { ...offer, featured: !!offer.featured, active: !!offer.active }
-    : { name: '', price_month: '', posts_month: 0, stories_month: 0, reels_month: 0, pitch: '', items: '', gift: '', featured: false, active: true, sort_order: 10 });
+    : { name: '', tagline: '', price_month: '', posts_month: 0, stories_month: 0, reels_month: 0, pitch: '', objective: '', items: '', gift: '', featured: false, active: true, sort_order: 10 });
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const save = () => run(() => api(offer ? `/site/offers/${offer.id}` : '/site/offers', { method: offer ? 'PUT' : 'POST', body: f }),
     offer ? 'Formule mise à jour sur le site' : 'Formule ajoutée', () => { onDone(); onClose(); });
@@ -20,7 +20,9 @@ function OfferModal({ offer, onClose, onDone }: { offer?: any; onClose: () => vo
         <label className="field"><span>Prix par mois (DA HT)</span><input className="input" type="number" value={f.price_month} onChange={set('price_month')} /></label>
         <label className="field"><span>Ordre d’affichage</span><input className="input" type="number" value={f.sort_order} onChange={set('sort_order')} /></label>
       </div>
-      <label className="field"><span>Accroche</span><input className="input" value={f.pitch || ''} onChange={set('pitch')} placeholder="Pour exister proprement sur les réseaux." /></label>
+      <label className="field"><span>Sous-titre</span><input className="input" value={f.tagline || ''} onChange={set('tagline')} placeholder="Faire connaître son entreprise" /></label>
+      <label className="field"><span>Description</span><textarea className="textarea" rows={2} value={f.pitch || ''} onChange={set('pitch')} placeholder="Être présent sur les réseaux sociaux, développer sa visibilité…" /></label>
+      <label className="field"><span>Objectif</span><input className="input" value={f.objective || ''} onChange={set('objective')} placeholder="Exister et être visible auprès de ses prospects." /></label>
       <label className="field"><span>Ce qui est inclus (une ligne par élément)</span><textarea className="textarea" rows={6} value={f.items || ''} onChange={set('items')} /></label>
       <label className="field"><span>Cadeau affiché (laisser vide s’il n’y en a pas)</span><input className="input" value={f.gift || ''} onChange={set('gift')} placeholder="Certification de votre fiche Google offerte" /></label>
       <div className="grid-3">
@@ -86,7 +88,7 @@ export default function SiteWeb() {
             <tbody>
               {offers?.map((o) => (
                 <tr key={o.id}>
-                  <td><b>{o.name}</b>{o.featured ? <span className="badge accent" style={{ marginLeft: 6 }}>Mise en avant</span> : null}<span className="sub">{o.pitch}</span></td>
+                  <td><b>{o.name}</b>{o.featured ? <span className="badge accent" style={{ marginLeft: 6 }}>Mise en avant</span> : null}<span className="sub">{o.tagline || o.pitch}</span></td>
                   <td>{fmtDA(o.price_month)}</td>
                   <td style={{ fontSize: 13, color: 'var(--muted)', maxWidth: 320 }}>{String(o.items || '').split('\n').filter(Boolean).join(' · ')}</td>
                   <td style={{ fontSize: 13 }}>{o.gift || '—'}</td>

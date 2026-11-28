@@ -1,8 +1,8 @@
 // Graphiques construits sur les données réelles des formules (voir l'artifact « Plateforme IN COM »)
 const PLANS = [
-  { name: 'Essentiel', posts: 8, stories: 15, storiesLabel: '15', reels: 0, reelsLabel: '0' },
-  { name: 'Pro', posts: 12, stories: 24, storiesLabel: '24', reels: 2, reelsLabel: '2' },
-  { name: 'Premium', posts: 16, stories: 30, storiesLabel: 'chaque jour', reels: 6, reelsLabel: '4 à 6' },
+  { name: 'Visibilité', posts: 8, stories: 15, storiesLabel: '15', reels: 0, reelsLabel: '0' },
+  { name: 'Fidélisation', posts: 12, stories: 24, storiesLabel: '24', reels: 2, reelsLabel: '2' },
+  { name: 'Croissance', posts: 16, stories: 30, storiesLabel: 'chaque jour', reels: 6, reelsLabel: '4 à 6' },
 ];
 
 export function QuotaChart() {
@@ -13,7 +13,7 @@ export function QuotaChart() {
   return (
     <figure className="chart" aria-labelledby="quota-title" data-reveal>
       <h3 id="quota-title">Ce que chaque formule produit par mois</h3>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Diagramme en barres : posts, stories et reels inclus chaque mois pour Essentiel, Pro et Premium" className="diagram">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Diagramme en barres : posts, stories et reels inclus chaque mois pour Visibilité, Fidélisation et Croissance" className="diagram">
         <line className="axis" x1="0" x2={W} y1={base} y2={base} />
         {PLANS.map((p, i) => {
           const x0 = i * groupW + groupW / 2 - (bw * 3 + 16) / 2;
@@ -48,11 +48,11 @@ export function QuotaChart() {
 }
 
 export function DailyPriceChart() {
-  const rows = [['Essentiel', 500], ['Pro', 1170], ['Premium', 2330]] as const;
+  const rows = [['Visibilité', 500], ['Fidélisation', 1170], ['Croissance', 2330]] as const;
   return (
     <figure className="chart narrow" aria-labelledby="day-title" data-reveal>
       <h3 id="day-title">Le prix ramené à la journée</h3>
-      <div className="bars-h" role="img" aria-label="Environ 500 DA par jour pour Essentiel, 1 170 DA pour Pro et 2 330 DA pour Premium">
+      <div className="bars-h" role="img" aria-label="Environ 500 DA par jour pour Visibilité, 1 170 DA pour Fidélisation et 2 330 DA pour Croissance">
         {rows.map(([n, v], j) => (
           <div key={n} style={{ ['--j' as string]: j }}>
             <span>{n}</span>

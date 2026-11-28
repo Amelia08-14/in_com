@@ -7,6 +7,8 @@ import { useMe } from '@/lib/me';
 import { DOSSIER_FLOW, DOSSIER_STATUS, PAYMENT_STATUS, ROLE_LABELS, SERVICE_TYPE, TASK_STATUS } from '@/lib/labels';
 import NextStep, { type Step } from '@/components/NextStep';
 import CustomOffer, { ServiceLines } from '@/components/CustomOffer';
+import ClientFiles from '@/components/ClientFiles';
+import ClientAccess from '@/components/ClientAccess';
 
 const PROD_ROLES = ['graphiste', 'community_manager', 'photographe', 'developpeur', 'media_buyer'];
 
@@ -24,8 +26,7 @@ function ClientCard({ c }: { c: any }) {
         <dt>E-mail</dt><dd>{email ? <a className="link" href={`mailto:${email}`}>{email}</a> : '—'}</dd>
         <dt>Adresse</dt><dd>{[c.address, c.city].filter(Boolean).join(', ') || '—'}{c.maps_url && <> · <a className="link" href={c.maps_url} target="_blank" rel="noreferrer">Maps</a></>}</dd>
         {(c.website || c.social_url) && <><dt>En ligne</dt><dd>{[c.website, c.social_url].filter(Boolean).map((l: string) => <a key={l} className="link" href={l} target="_blank" rel="noreferrer" style={{ marginRight: 10 }}>{l.replace(/^https?:\/\//, '')}</a>)}</dd></>}
-        {c.drive_url && <><dt>Références</dt><dd><a className="link" href={c.drive_url} target="_blank" rel="noreferrer">Dossier Drive du client</a></dd></>}
-        {c.documents_url && <><dt>Documents</dt><dd><a className="link" href={c.documents_url} target="_blank" rel="noreferrer">Contrat et documents</a></dd></>}
+        {c.documents_url && <><dt>Lien donné à la signature</dt><dd><a className="link" href={c.documents_url} target="_blank" rel="noreferrer" style={{ wordBreak: 'break-all' }}>{c.documents_url.replace(/^https?:\/\//, '').slice(0, 60)}</a><span className="sub">Ancien lien : les documents se déposent maintenant ci-dessous.</span></dd></>}
       </dl>
     </div>
   );
@@ -43,36 +44,12 @@ function launchText(l: any) {
   ].filter(Boolean).join(' · ');
 }
 
-// Dossier Drive partagé avec le client : l'équipe le renseigne, le client le voit dans son espace et y dépose ses références
-function DriveCard({ d, canEdit, onDone }: { d: any; canEdit: boolean; onDone: () => void }) {
-  const run = useAction();
-  const [url, setUrl] = useState(d.client?.drive_url || '');
-  const current = d.client?.drive_url;
-  return (
-    <div className="drive-card">
-      <div style={{ display: 'grid', gap: 4, flex: '1 1 280px' }}>
-        <p><b>Dossier Drive de références</b>{current ? ' · partagé avec le client' : ''}</p>
-        {current && <a className="link" href={current} target="_blank" rel="noreferrer" style={{ fontSize: 13, wordBreak: 'break-all' }}>{current}</a>}
-        {!current && <p style={{ fontSize: 13, color: 'var(--muted)' }}>{canEdit
-          ? 'Créez un dossier Drive partagé (accès en modification), collez son lien ici : il apparaît aussitôt dans l’espace du client, qui est prévenu par notification et e-mail.'
-          : 'Pas encore de dossier partagé : la direction ou le responsable technique le renseigne.'}</p>}
-      </div>
-      {canEdit && (
-        <div style={{ display: 'flex', gap: 8, flex: '1 1 320px' }}>
-          <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://drive.google.com/drive/folders/…" />
-          <button className="btn btn-dark" onClick={() => run(() => api(`/dossiers/${d.id}/drive`, { method: 'PUT', body: { drive_url: url } }), url ? 'Lien partagé avec le client' : 'Lien retiré', onDone)}>{current ? 'Mettre à jour' : 'Partager'}</button>
-        </div>
-      )}
-    </div>
-  );
-}
-
 // Correction du dossier (direction, responsable communication) : formule, montant, statut
 function EditDossier({ d, onDone }: { d: any; onDone: () => void }) {
   const toast = useToast();
   const { data: offers } = useData<any[]>('/offers');
   const isCustom = !!d.offer?.custom_dossier_id;
-  const [f, setF] = useState<any>({ offer_id: isCustom ? 'custom' : (d.offer_id || ''), amount: d.amount || 0, engagement_months: d.engagement_months || '', payment_status: d.payment_status || 'en_attente', payment_mode: d.payment_mode || 'bureau', service_type: d.service_type, status: d.status, note: '' });
+  const [f, setF] = useState<any>({ contract_no: d.contract_no ?? '', offer_id: isCustom ? 'custom' : (d.offer_id || ''), amount: d.amount || 0, engagement_months: d.engagement_months || '', payment_status: d.payment_status || 'en_attente', payment_mode: d.payment_mode || 'bureau', service_type: d.service_type, status: d.status, note: '' });
   // Pack : services en plus du pack (les services du dossier quand ce n'est pas une formule sur mesure)
   const [extras, setExtras] = useState<any[]>(isCustom ? [] : (d.items || []).map((i: any) => ({ service_id: i.service_id ? String(i.service_id) : '', label: i.label, quantity: i.quantity, unit_price: i.unit_price })));
   const [custom, setCustom] = useState<any>({
@@ -86,13 +63,16 @@ function EditDossier({ d, onDone }: { d: any; onDone: () => void }) {
     <div className="card">
       <h2>Modifier le dossier</h2>
       <div className="grid-3">
+        <label className="field"><span>N° du contrat</span>
+          <input className="input" inputMode="numeric" value={f.contract_no} onChange={(e) => setF({ ...f, contract_no: e.target.value.replace(/\D/g, '') })} placeholder="Numéro écrit sur le contrat" />
+        </label>
         <label className="field"><span>Formule choisie *</span>
           <select className={`select ${!f.offer_id ? 'required-missing' : ''}`} value={f.offer_id} onChange={(e) => {
             const o = offers?.find((x) => String(x.id) === e.target.value);
             setF({ ...f, offer_id: e.target.value, amount: o && !Number(f.amount) ? o.price_month : f.amount });
           }}>
             <option value="" disabled>Choisir la formule…</option>
-            {offers?.map((o) => <option key={o.id} value={o.id}>Pack {o.name} · {fmtDA(o.price_month)} / mois</option>)}
+            {offers?.map((o) => <option key={o.id} value={o.id}>Offre {o.name} · {fmtDA(o.price_month)} / mois</option>)}
             <option value="custom">Formule sur mesure (posts, stories, reels, services et prix au choix)</option>
           </select>
         </label>
@@ -118,13 +98,13 @@ function EditDossier({ d, onDone }: { d: any; onDone: () => void }) {
         </label>
       </div>
       {f.offer_id === 'custom' && <CustomOffer c={custom} setC={setCustom} />}
-      {f.offer_id && f.offer_id !== 'custom' && <div style={{ marginTop: 14 }}><ServiceLines title="Services en plus du pack" lines={extras} setLines={setExtras} /></div>}
+      {f.offer_id && f.offer_id !== 'custom' && <div style={{ marginTop: 14 }}><ServiceLines title="Services en plus de l’offre" lines={extras} setLines={setExtras} /></div>}
       {f.status !== d.status && (
         <label className="field" style={{ marginTop: 12 }}><span>Raison du changement d’étape (visible dans l’historique)</span><input className="input" value={f.note} onChange={set('note')} placeholder="Ex. : retour en création, le client a envoyé un nouveau logo" /></label>
       )}
       <button className="btn btn-primary" style={{ marginTop: 14 }} onClick={async () => {
         try {
-          if (!f.offer_id) { toast('Choisissez la formule : un pack ou une formule sur mesure', true); return; }
+          if (!f.offer_id) { toast('Choisissez la formule : une offre ou une formule sur mesure', true); return; }
           if (d.payment_status === 'paye' && f.payment_status !== 'paye'
             && !confirm('Annuler le paiement ? Les encaissements sont supprimés, le dossier revient « à encaisser » et les tâches pas encore commencées sont retirées.')) return;
           const body = { ...f, ...(f.offer_id === 'custom' ? { custom, amount: Number(f.amount) || Number(custom.price_month) || 0 } : { items: extras }) };
@@ -142,7 +122,7 @@ function EditDossier({ d, onDone }: { d: any; onDone: () => void }) {
 function autoText(d: any) {
   const o = d.offer;
   const q = o ? [o.posts_month && `${o.posts_month} posts`, o.stories_month && `${o.stories_month} stories`, o.reels_month && `${o.reels_month} reels`].filter(Boolean).join(', ') : '';
-  if (!o) return 'Tâches automatiques : choisissez d’abord la formule (pack ou sur mesure), le CRM répartira ensuite les tâches tout seul.';
+  if (!o) return 'Tâches automatiques : choisissez d’abord la formule (offre ou sur mesure), le CRM répartira ensuite les tâches tout seul.';
   if (!q) return 'Cette formule n’a pas de quota mensuel : seuls ses services ponctuels deviennent des tâches, au paiement.';
   if (d.status === 'signe') return `Tâches automatiques : dès le paiement confirmé, ${q} par mois sont répartis chaque jour ouvré entre les tâches du graphiste. Rien à créer à la main.`;
   return `Tâches automatiques : ${q} par mois, réparties chaque jour ouvré pour le graphiste du client. Le formulaire ci-dessus ne sert qu’aux demandes en plus de la formule.`;
@@ -245,7 +225,7 @@ function dossierStep(d: any, me: any): Step {
   if (d.status === 'signe') {
     if (role === 'client') return { tone: 'wait', title: 'Paiement attendu', you: 'Dès réception de votre paiement, votre équipe IN COM est attribuée et la production démarre.' };
     if (!d.offer_id) return isResp
-      ? { title: 'Définir la formule du client', you: 'Choisissez la formule dans « Modifier le dossier » : pack ou formule sur mesure.', then: 'le recouvrement pourra confirmer le paiement.' }
+      ? { title: 'Définir la formule du client', you: 'Choisissez la formule dans « Modifier le dossier » : offre ou formule sur mesure.', then: 'le recouvrement pourra confirmer le paiement.' }
       : { tone: 'wait', title: 'Offre à définir', you: 'Le responsable communication définit l’formule sur mesure, puis le paiement est encaissé.' };
     if (canPay) return { title: 'Confirmer le paiement', you: `Contrat de ${fmtDA(d.contract_total)}${Number(d.engagement_months) > 1 ? ` sur ${d.engagement_months} mois : choisissez paiement complet, mensuel ou acompte, ` : ' : '}vérifiez le versement et confirmez.`, then: `le chargé de clientèle et l’équipe de production sont attribués, les tâches sont créées. Le client et ${signer} sont prévenus.` };
     return { tone: 'wait', title: 'Paiement attendu', you: 'Le recouvrement encaisse et confirme le paiement.', then: 'la production démarre toute seule et vous êtes prévenu.' };
@@ -258,7 +238,7 @@ function dossierStep(d: any, me: any): Step {
   }
   // En production sans formule : aucune tâche ne peut être créée
   if (!d.offer_id) return ['responsable_communication', 'admin'].includes(role)
-    ? { title: 'Choisir la formule du client', you: 'Ce dossier est en production sans formule : aucune tâche n’est créée. Choisissez un pack ou une formule sur mesure dans « Modifier le dossier ».', then: 'l’équipe manquante est attribuée et les tâches du jour sont créées aussitôt.' }
+    ? { title: 'Choisir la formule du client', you: 'Ce dossier est en production sans formule : aucune tâche n’est créée. Choisissez une offre ou une formule sur mesure dans « Modifier le dossier ».', then: 'l’équipe manquante est attribuée et les tâches du jour sont créées aussitôt.' }
     : { tone: 'wait', title: 'Formule manquante', you: 'Aucune tâche n’est créée tant que le responsable communication n’a pas choisi la formule (pack ou sur mesure).' };
   const progress = progressText(d.progress);
   if (role === 'client') return { tone: 'wait', title: 'Production en cours', you: progress, then: 'validez chaque contenu dans « À valider ». Le projet passe « Livré » quand tout est produit.' };
@@ -269,7 +249,7 @@ function dossierStep(d: any, me: any): Step {
 
 // Paiement : un seul geste, par le recouvrement ou le responsable communication
 const CASHIERS = ['admin', 'recouvrement', 'responsable_communication', 'responsable_commercial'];
-const EDITORS = ['admin', 'responsable_communication', 'responsable_commercial', 'responsable_technique'];
+const EDITORS = ['admin', 'responsable_communication', 'responsable_commercial'];
 const PLANS: [string, string, string][] = [
   ['complet', 'Paiement complet', 'tout le contrat est payé maintenant'],
   ['mensuel', 'Paiement mensuel', 'une mensualité maintenant, les suivantes chaque mois'],
@@ -316,30 +296,61 @@ function PaymentCard({ d, onDone }: { d: any; onDone: () => void }) {
   );
 }
 
-// Encaissements du contrat : déjà payé, reste, et ajout d'une mensualité ou du solde
+// État des échéances : à jour, à payer aujourd'hui, en retard, soldé
+const BILL_STATE: Record<string, [string, string]> = {
+  a_jour: ['À jour', 'ok'], a_payer: ['Échéance aujourd’hui', 'warn'], en_retard: ['En retard', 'danger'], solde: ['Soldé', 'ok'], non_demarre: ['Paiement attendu', 'neutral'],
+};
+const ITEM_STATE: Record<string, [string, string]> = { payee: ['Payée', 'ok'], a_payer: ['À payer aujourd’hui', 'warn'], en_retard: ['En retard', 'danger'], a_venir: ['À venir', 'neutral'] };
+
+// Échéancier : une facture par mois à la même date ; les encaissements soldent les échéances dans l'ordre
+function Schedule({ b }: { b: any }) {
+  if (!b?.items?.length) return null;
+  return (
+    <div className="table-wrap"><table className="t">
+      <thead><tr><th>Échéance</th><th>Montant</th><th>État</th></tr></thead>
+      <tbody>{b.items.map((e: any) => (
+        <tr key={e.seq}>
+          <td><b>{fmtDate(e.due_date)} · {e.label}</b><span className="sub">Facture {e.number}{e.issued ? '' : ' (émise à cette date)'}</span></td>
+          <td>{fmtDA(e.amount)}{e.paid > 0 && e.paid < e.amount && <span className="sub">{fmtDA(e.paid)} payés · reste {fmtDA(e.rest)}</span>}</td>
+          <td><Badge map={ITEM_STATE} value={e.status} /></td>
+        </tr>
+      ))}</tbody>
+    </table></div>
+  );
+}
+
+// Encaissements du contrat : échéancier, déjà payé, et ajout d'une mensualité ou du solde
 function PaymentsCard({ d, canCash, onDone }: { d: any; canCash: boolean; onDone: () => void }) {
   const run = useAction();
   const total = Number(d.contract_total) || 0;
   const paid = Number(d.paid_total) || 0;
   const rest = Math.max(0, total - paid);
-  const [amount, setAmount] = useState<any>(d.payment_plan === 'mensuel' ? Math.min(rest, Number(d.offer?.price_month) || rest) : rest);
+  const b = d.billing;
+  // Montant proposé : ce qui est dû aujourd'hui (retards compris), sinon la prochaine échéance
+  const [amount, setAmount] = useState<any>(b?.due_now || b?.next?.rest || rest);
   const [mode, setMode] = useState(d.payment_mode || 'bureau');
   return (
     <div className="card">
-      <h2>Encaissements</h2>
+      <h2>Échéancier et encaissements {b && <Badge map={BILL_STATE} value={b.state} />}</h2>
       <p style={{ margin: '0 0 10px', fontSize: 14 }}>
-        Contrat <b>{fmtDA(total)}</b> · encaissé <b>{fmtDA(paid)}</b> · {rest ? <>reste <b style={{ color: 'var(--danger)' }}>{fmtDA(rest)}</b></> : <span className="badge ok">Soldé</span>}
-        {d.payment_plan && <span className="sub">Plan : {PLANS.find(([k]) => k === d.payment_plan)?.[1]}</span>}
+        Contrat <b>{fmtDA(total)}</b> · encaissé <b>{fmtDA(paid)}</b>{rest ? <> · reste du contrat {fmtDA(rest)}</> : null}
+        {b?.late_count > 0 && <span className="sub" style={{ color: 'var(--danger)' }}>{b.late_count} échéance{b.late_count > 1 ? 's' : ''} en retard : {fmtDA(b.late_amount)} à encaisser</span>}
+        {b?.state !== 'en_retard' && b?.next && <span className="sub">Prochaine échéance : {fmtDA(b.next.rest)} le {fmtDate(b.next.due_date)}</span>}
+        {b?.engagement_over && <span className="sub" style={{ color: 'var(--warn)' }}>Engagement terminé le {fmtDate(b.engagement_end)} : proposez le renouvellement.</span>}
       </p>
+      <Schedule b={b} />
       {d.payments?.length > 0 && (
-        <div className="table-wrap"><table className="t">
-          <thead><tr><th>Date</th><th>Montant</th><th>Mode</th><th>Note</th>{canCash && <th />}</tr></thead>
-          <tbody>{d.payments.map((p: any) => (
-            <tr key={p.id}><td>{fmtDate(p.paid_at, true)}</td><td><b>{fmtDA(p.amount)}</b></td><td>{p.mode || '—'}</td><td>{p.note || '—'}{p.user_name && <span className="sub">{p.user_name}</span>}</td>
-              {canCash && <td><button className="btn btn-ghost btn-xs danger-text" onClick={() => confirm(`Supprimer l’encaissement de ${fmtDA(p.amount)} (erreur de saisie) ?`) && run(() => api(`/dossiers/${d.id}/payments/${p.id}`, { method: 'DELETE' }), 'Encaissement supprimé', onDone)}>Supprimer</button></td>}
-            </tr>
-          ))}</tbody>
-        </table></div>
+        <details style={{ marginTop: 10 }}>
+          <summary className="link" style={{ cursor: 'pointer', fontSize: 14 }}>Encaissements enregistrés ({d.payments.length})</summary>
+          <div className="table-wrap" style={{ marginTop: 8 }}><table className="t">
+            <thead><tr><th>Date</th><th>Montant</th><th>Mode</th><th>Note</th>{canCash && <th />}</tr></thead>
+            <tbody>{d.payments.map((p: any) => (
+              <tr key={p.id}><td>{fmtDate(p.paid_at, true)}</td><td><b>{fmtDA(p.amount)}</b></td><td>{p.mode || '—'}</td><td>{p.note || '—'}{p.user_name && <span className="sub">{p.user_name}</span>}</td>
+                {canCash && <td><button className="btn btn-ghost btn-xs danger-text" onClick={() => confirm(`Supprimer l’encaissement de ${fmtDA(p.amount)} (erreur de saisie) ?`) && run(() => api(`/dossiers/${d.id}/payments/${p.id}`, { method: 'DELETE' }), 'Encaissement supprimé', onDone)}>Supprimer</button></td>}
+              </tr>
+            ))}</tbody>
+          </table></div>
+        </details>
       )}
       {canCash && rest > 0 && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'end', marginTop: 12 }}>
@@ -409,9 +420,9 @@ function DossierModal({ id, onClose, onDone }: { id: number; onClose: () => void
   // La carte de paiement s'affiche dès « Signé », même sans formule (elle dit alors quoi faire)
   const canPay = CASHIERS.includes(me.role) && d.status === 'signe';
   const canEdit = EDITORS.includes(me.role);
-  const canTask = ['admin', 'responsable_communication', 'responsable_technique'].includes(me.role);
-  // Le lien Drive est renseigné par la direction ou le responsable technique uniquement
-  const canDrive = ['admin', 'responsable_technique'].includes(me.role);
+  const canTask = ['admin', 'responsable_communication'].includes(me.role);
+  // Accès client : créé à la signature ; les responsables, le recouvrement, le commercial signataire et le CC peuvent le renvoyer
+  const canAccess = [...EDITORS, ...CASHIERS].includes(me.role) || d.signed_by === me.id || d.cc_id === me.id;
   const removeDossier = () => {
     if (!confirm(`Supprimer le dossier ${d.title} ? Son historique sera perdu.`)) return;
     run(() => api(`/dossiers/${d.id}`, { method: 'DELETE' }), 'Dossier supprimé', () => { onDone(); onClose(); });
@@ -424,6 +435,7 @@ function DossierModal({ id, onClose, onDone }: { id: number; onClose: () => void
         {canPay && <button className="btn btn-primary btn-sm" onClick={() => document.getElementById('paiement-dossier')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Aller au paiement</button>}
       </NextStep>
       <dl className="kv">
+        <dt>Contrat</dt><dd>{d.contract_no ? <b>N° {d.contract_no}</b> : <span className="badge warn">N° à saisir</span>}</dd>
         <dt>Client</dt><dd>{d.client_name}</dd>
         <dt>Prestation</dt><dd>{SERVICE_TYPE[d.service_type]}</dd>
         <dt>Formule</dt><dd>{d.offer ? <>
@@ -431,7 +443,7 @@ function DossierModal({ id, onClose, onDone }: { id: number; onClose: () => void
           {d.offer.custom_dossier_id && <span className="sub">{[d.offer.posts_month && `${d.offer.posts_month} posts`, d.offer.stories_month && `${d.offer.stories_month} stories`, d.offer.reels_month && `${d.offer.reels_month} reels`].filter(Boolean).join(', ') || 'Sans quota mensuel'}</span>}
           {d.items?.length > 0 && <span className="sub">{d.items.map((i: any) => `${i.quantity} × ${i.label}`).join(' · ')} · {fmtDA(d.items.reduce((sum: number, i: any) => sum + i.total, 0))} ponctuel</span>}
         </> : <span className="badge danger">Formule à choisir</span>}</dd>
-        <dt>Paiement</dt><dd>Contrat {fmtDA(d.contract_total)} · encaissé {fmtDA(d.paid_total)}{Number(d.contract_total) > Number(d.paid_total) ? ` · reste ${fmtDA(Number(d.contract_total) - Number(d.paid_total))}` : ''} · <Badge map={PAYMENT_STATUS} value={d.payment_status || 'en_attente'} /></dd>
+        <dt>Paiement</dt><dd>Contrat {fmtDA(d.contract_total)} · encaissé {fmtDA(d.paid_total)}{Number(d.contract_total) > Number(d.paid_total) ? ` · reste ${fmtDA(Number(d.contract_total) - Number(d.paid_total))}` : ''} · {d.billing && d.billing.state !== 'non_demarre' ? <Badge map={BILL_STATE} value={d.billing.state} /> : <Badge map={PAYMENT_STATUS} value={d.payment_status || 'en_attente'} />}</dd>
         <dt>Engagement</dt><dd>{d.engagement_months ? <>{d.engagement_months} mois{d.payment_confirmed_at && <> · jusqu’au {fmtDate(engagementEnd(d))}</>}</> : <span className="badge warn">À préciser</span>}</dd>
         <dt>Paiement confirmé</dt><dd>{fmtDate(d.payment_confirmed_at, true)}</dd>
         <dt>Équipe</dt><dd>{d.team.length ? d.team.map((t: any) => `${t.name} (${ROLE_LABELS[t.role] || t.role})`).join(', ') : '—'}</dd>
@@ -439,10 +451,18 @@ function DossierModal({ id, onClose, onDone }: { id: number; onClose: () => void
         {d.carts?.length > 0 && <><dt>Devis</dt><dd>{d.carts.map((c: any) => c.code).join(', ')} · suit ce dossier</dd></>}
       </dl>
       {d.client && <ClientCard c={d.client} />}
-      {d.client && <DriveCard d={d} canEdit={canDrive} onDone={done} key={d.client.drive_url || 'none'} />}
+      {d.client && <ClientAccess d={d} canManage={canAccess} onDone={done} key={`${d.account?.id}-${d.account?.must_change_password}`} />}
+      {d.client && <ClientFiles prospectId={d.prospect_id} dossierId={d.id} hint="Contrat, charte graphique, logos et photos : déposés ici par l’équipe ou par le client depuis son espace. Plus de lien Drive." />}
       {canEdit && <EditDossier d={d} onDone={done} key={`${d.status}-${d.payment_status}-${d.offer_id}`} />}
-      <div id="paiement-dossier" style={{ display: 'grid', gap: 18 }}>
+      <div id="paiement-dossier" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 18 }}>
       {canPay && <PaymentCard d={d} onDone={done} key={`${d.contract_total}-${d.engagement_months}`} />}
+      {me.role === 'client' && d.billing?.items?.length > 0 && (
+        <div className="card">
+          <h2>Mes échéances <Badge map={BILL_STATE} value={d.billing.state} /></h2>
+          <p className="progress-line" style={{ margin: '0 0 10px' }}>Une facture par mois, à la même date. {d.billing.next ? `Prochaine : ${fmtDA(d.billing.next.rest)} le ${fmtDate(d.billing.next.due_date)}` : 'Tout est réglé, merci !'}</p>
+          <Schedule b={d.billing} />
+        </div>
+      )}
       {d.status !== 'signe' && me.role !== 'client' && <PaymentsCard d={d} canCash={CASHIERS.includes(me.role)} onDone={done} key={`${d.paid_total}-${d.contract_total}`} />}
       </div>
 
@@ -471,8 +491,9 @@ export default function Dossiers() {
   const [tab, setTab] = useState('tous');
   const [open, setOpen] = useState<number | null>(null);
   useEffect(() => { const s = new URLSearchParams(window.location.search).get('status'); if (s) setTab(s); }, []);
-  const list = (rows || []).filter((d) => tab === 'tous' || d.status === tab);
+  const list = (rows || []).filter((d) => tab === 'tous' || (tab === 'retard' ? d.billing?.state === 'en_retard' : d.status === tab));
   const n = (s: string) => (rows || []).filter((d) => d.status === s).length;
+  const late = (rows || []).filter((d) => d.billing?.state === 'en_retard').length;
 
   return (
     <>
@@ -483,20 +504,23 @@ export default function Dossiers() {
       />
       {me.role !== 'client' && (
         <Tabs value={tab} onChange={setTab} items={[
-          ['tous', 'Tous'], ['signe', 'À encaisser', n('signe')], ['creation_en_cours', 'En production', n('creation_en_cours')], ['livre', 'Livrés', n('livre')],
+          ['tous', 'Tous'], ['signe', 'À encaisser', n('signe')], ['retard', 'Paiement en retard', late], ['creation_en_cours', 'En production', n('creation_en_cours')], ['livre', 'Livrés', n('livre')],
         ]} />
       )}
       {list.length === 0 ? <Empty>Aucun dossier.</Empty> : (
         <div className="table-wrap">
           <table className="t">
-            <thead><tr><th>Dossier</th><th>Statut</th><th>Formule</th><th>Paiement</th><th>Signé par</th><th>CC</th><th>Mis à jour</th></tr></thead>
+            <thead><tr><th>N°</th><th>Dossier</th><th>Statut</th><th>Formule</th><th>Paiement</th><th>Signé par</th><th>CC</th><th>Mis à jour</th></tr></thead>
             <tbody>
               {list.map((d) => (
                 <tr key={d.id} className="click" onClick={() => setOpen(d.id)}>
+                  <td>{d.contract_no ? <b>{d.contract_no}</b> : <span className="sub">—</span>}</td>
                   <td><b>{d.client_name}</b><span className="sub">{SERVICE_TYPE[d.service_type]}</span></td>
                   <td><Badge map={DOSSIER_STATUS} value={d.status} /></td>
                   <td>{d.offer || '—'}<span className="sub">{fmtDA(d.amount)}</span></td>
-                  <td><Badge map={PAYMENT_STATUS} value={d.payment_status || 'en_attente'} />{d.status !== 'signe' && Number(d.contract_total) > Number(d.paid_total) && <span className="sub">reste {fmtDA(Number(d.contract_total) - Number(d.paid_total))}</span>}</td>
+                  <td>{d.status === 'signe' || !d.billing ? <Badge map={PAYMENT_STATUS} value={d.payment_status || 'en_attente'} /> : <Badge map={BILL_STATE} value={d.billing.state} />}
+                    {d.billing?.state === 'en_retard' ? <span className="sub" style={{ color: 'var(--danger)' }}>{fmtDA(d.billing.late_amount)} en retard</span>
+                      : d.billing?.next ? <span className="sub">prochaine : {fmtDA(d.billing.next.amount)} le {fmtDate(d.billing.next.due_date)}</span> : null}</td>
                   <td>{d.signed_by_name || '—'}</td>
                   <td>{d.cc_name || <span className="badge warn">À attribuer</span>}</td>
                   <td>{fmtDate(d.updated_at)}</td>

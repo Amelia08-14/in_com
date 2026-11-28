@@ -67,7 +67,7 @@ export default function CustomOffer({ c, setC }: { c: any; setC: (c: any) => voi
         <label className="field"><span>Reels par mois</span><input className="input" type="number" min={0} value={c.reels_month} onChange={num('reels_month')} /></label>
         <label className="field"><span>Prix mensuel (DA HT)</span><input className="input" type="number" min={0} value={c.price_month} onChange={num('price_month')} /></label>
       </div>
-      <p className="hint">Les quotas mensuels sont découpés en tâches quotidiennes pour le graphiste, comme pour un pack.</p>
+      <p className="hint">Les quotas mensuels sont découpés en tâches quotidiennes pour le graphiste, comme pour une offre.</p>
       <ServiceLines title="Services inclus et leur nombre" lines={c.items} setLines={(items) => setC({ ...c, items })} />
       <p className="custom-total">Mensuel : <b>{fmtDA(Number(c.price_month) || 0)}</b></p>
     </div>

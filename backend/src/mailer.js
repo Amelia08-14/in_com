@@ -48,4 +48,34 @@ async function sendNotificationEmail(user, message, link) {
   }
 }
 
-module.exports = { sendNotificationEmail };
+// Accès à l'espace client : identifiant et mot de passe temporaire (à changer à la première connexion).
+// Renvoie true si l'e-mail est parti ; sans SMTP, l'équipe transmet l'accès affiché dans le dossier.
+async function sendAccessEmail(user, password) {
+  const t = getTransport();
+  if (!t || !user?.email) return false;
+  const site = (process.env.SITE_URL || '').replace(/\/$/, '');
+  const login = `${site}/espace-client/connexion`;
+  const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#001042;max-width:520px">
+    <p style="font-size:13px;color:#fd5816;letter-spacing:.08em;text-transform:uppercase;margin:0 0 12px">IN COMMUNICATION</p>
+    <p>Bonjour ${esc(String(user.name || '').split(' ')[0])},</p>
+    <p>Bienvenue chez IN COMMUNICATION. Votre espace client est prêt : vous y suivez vos projets, validez vos contenus, retrouvez vos factures et déposez vos logos et documents.</p>
+    <p style="background:#f4f6fb;border-radius:10px;padding:12px 16px">Identifiant : <b>${esc(user.email)}</b><br>Mot de passe temporaire : <b style="font-family:monospace;font-size:16px">${esc(password)}</b></p>
+    <p>Vous choisirez votre propre mot de passe à la première connexion.</p>
+    <p><a href="${esc(login)}" style="display:inline-block;background:#fd5816;color:#fff;padding:10px 18px;border-radius:999px;text-decoration:none">Ouvrir mon espace client</a></p>
+    <p style="color:#667085;font-size:12px">Message automatique de la plateforme IN COM.</p></div>`;
+  try {
+    await t.sendMail({
+      from: process.env.MAIL_FROM || process.env.SMTP_USER,
+      to: user.email,
+      subject: 'IN COM · Votre accès à l’espace client',
+      text: `Bonjour,\n\nVotre espace client IN COMMUNICATION est prêt.\nIdentifiant : ${user.email}\nMot de passe temporaire : ${password}\n\nConnexion : ${login}\nVous choisirez votre propre mot de passe à la première connexion.`,
+      html,
+    });
+    return true;
+  } catch (e) {
+    console.error('E-mail d’accès non envoyé :', e.message);
+    return false;
+  }
+}
+
+module.exports = { sendNotificationEmail, sendAccessEmail };

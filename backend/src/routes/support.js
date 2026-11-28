@@ -14,7 +14,7 @@ async function clientProspect(user) {
 const DEPT_ROLES = {
   commercial: ['responsable_commercial', 'commercial_sedentaire'],
   communication: ['responsable_communication', 'charge_clientele'],
-  technique: ['responsable_technique', 'developpeur'],
+  technique: ['responsable_communication', 'developpeur'],
   facturation: ['recouvrement'],
 };
 
@@ -57,7 +57,7 @@ router.post('/tickets', wrap(async (req, res) => {
   res.json({ id: r.insertId });
 }));
 
-router.post('/tickets/:id/take', allow('commercial_sedentaire', 'responsable_commercial', 'charge_clientele', 'responsable_communication', 'responsable_technique', 'developpeur', 'recouvrement'), wrap(async (req, res) => {
+router.post('/tickets/:id/take', allow('commercial_sedentaire', 'responsable_commercial', 'charge_clientele', 'responsable_communication', 'developpeur', 'recouvrement'), wrap(async (req, res) => {
   const assignee = req.body.user_id && req.user.role.startsWith('responsable') ? req.body.user_id : req.user.id;
   await q("UPDATE tickets SET assigned_to=?, status='en_cours' WHERE id=?", [assignee, req.params.id]);
   if (assignee !== req.user.id) await notify(assignee, 'Un ticket SAV vous a été attribué', '/dashboard/sav');

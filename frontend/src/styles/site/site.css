@@ -496,3 +496,18 @@ html.cart-open { overflow: hidden; }
 .track-items dl { margin: 0; display: grid; gap: 6px; }
 .track-items dl div { display: flex; justify-content: space-between; }
 .track-items dd { margin: 0; font-weight: 700; color: var(--color-ink); }
+
+/* Offres 1, 2, 3 : Visibilité, Fidélisation, Croissance (étiquette, nom en couleur, sous-titre, objectif) */
+.offer-tag { display: inline-flex; align-items: center; height: 26px; padding: 0 12px; border-radius: var(--radius-pill); font-size: 12.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.site .plan .offer-name { font-family: var(--font-display); font-weight: 700; font-size: var(--text-2xl); letter-spacing: -0.01em; text-transform: uppercase; margin: -6px 0 0; }
+.offer-tagline { margin: 0; font-weight: 600; font-size: var(--text-md, 17px); }
+.offer-goal { margin: 0; font-size: 13.5px; opacity: .75; }
+.plan-1 .offer-tag { background: #d9f3e8; color: #157a5a; }
+.site .plan-1 .offer-name { color: #1f9a78; }
+.plan-2 .offer-tag { background: #dcebf8; color: #1f5fa0; }
+.site .plan-2 .offer-name { color: #2f80c4; }
+.plan-3 .offer-tag { background: #ece4fb; color: #6a3fb0; }
+.site .plan-3 .offer-name { color: #b08a3a; }
+.plan.featured .offer-tagline { color: var(--on-night); }
+.site .plan.featured.plan-3 .offer-name { color: #d9b464; }
+.plan.featured .offer-tag { background: rgba(255, 255, 255, .12); color: #e6d8ff; }

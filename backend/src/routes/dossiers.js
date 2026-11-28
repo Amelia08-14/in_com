@@ -6,7 +6,8 @@ const { q, one } = require('../db');
 const { allow } = require('../auth');
 const { notify, wrap, HttpError } = require('../util');
 const { launchProduction, generateDailyTasks } = require('./tasks');
-const { saveCustomOffer, parseItems, saveItems, createServiceTask } = require('../flow');
+const { saveCustomOffer, parseItems, saveItems, createServiceTask, setContractNo, ensureClientAccount } = require('../flow');
+const { BILLING_COLS, billing, billingFor, syncInvoices } = require('../billing');
 
 async function log(dossierId, userId, status, note = null) {
   await q('INSERT INTO dossier_history (dossier_id, user_id, status, note) VALUES (?,?,?,?)', [dossierId, userId, status, note]);
@@ -21,9 +22,9 @@ async function getDossier(id) {
 }
 
 // Le recouvrement voit tous les dossiers : c'est lui qui encaisse et confirme les paiements
-const FULL_ACCESS = ['admin', 'responsable_communication', 'responsable_commercial', 'responsable_technique', 'recouvrement'];
+const FULL_ACCESS = ['admin', 'responsable_communication', 'responsable_commercial', 'recouvrement'];
 // Qui corrige un dossier (formule, paiement, étape) et qui enregistre les encaissements
-const EDITORS = ['responsable_communication', 'responsable_commercial', 'responsable_technique'];
+const EDITORS = ['responsable_communication', 'responsable_commercial'];
 const CASHIERS = ['recouvrement', 'responsable_communication', 'responsable_commercial'];
 // Montant du contrat : mensualité × engagement + services ponctuels ; encaissé : somme des encaissements
 const MONEY = `
@@ -42,12 +43,19 @@ router.get('/', wrap(async (req, res) => {
   else if (!FULL_ACCESS.includes(u.role)) {
     where.push('EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=d.prospect_id AND ca.user_id=?)'); params.push(u.id);
   }
-  if (req.query.status) { where.push('d.status=?'); params.push(req.query.status); }
-  res.json(await q(
-    `SELECT d.*, p.name AS client_name, p.phone AS client_phone, o.name AS offer, s.name AS signed_by_name, c.name AS cc_name, ${MONEY}
+  if (req.query.status && req.query.status !== 'retard') { where.push('d.status=?'); params.push(req.query.status); }
+  const rows = await q(
+    `SELECT d.*, p.name AS client_name, p.phone AS client_phone, p.client_user_id, o.name AS offer, s.name AS signed_by_name, c.name AS cc_name, ${MONEY},
+       ${BILLING_COLS.replace('d.id, d.contract_no, ', '')}
      FROM dossiers d JOIN prospects p ON p.id=d.prospect_id LEFT JOIN offers o ON o.id=d.offer_id
      LEFT JOIN users s ON s.id=d.signed_by LEFT JOIN users c ON c.id=d.cc_id
-     WHERE ${where.join(' AND ')} ORDER BY d.updated_at DESC`, params).then((rows) => rows.map(money)));
+     WHERE ${where.join(' AND ')} ORDER BY d.updated_at DESC`, params);
+  // État des échéances de chaque dossier : à jour, en retard (avec le montant), soldé
+  const out = rows.map((r) => {
+    const b = billing(r);
+    return { ...money(r), billing: { state: b.state, late_count: b.late_count, late_amount: b.late_amount, next: b.next && { due_date: b.next.due_date, amount: b.next.rest } } };
+  });
+  res.json(req.query.status === 'retard' ? out.filter((r) => r.billing.state === 'en_retard') : out);
 }));
 
 router.get('/:id', wrap(async (req, res) => {
@@ -80,7 +88,12 @@ router.get('/:id', wrap(async (req, res) => {
   const carts = u.role === 'client' ? [] : await q('SELECT id, code, status FROM carts WHERE dossier_id=?', [d.id]);
   const totals = money(await one(`SELECT ${MONEY} FROM dossiers d LEFT JOIN offers o ON o.id=d.offer_id WHERE d.id=?`, [d.id]));
   const payments = await q('SELECT dp.*, u.name AS user_name FROM dossier_payments dp LEFT JOIN users u ON u.id=dp.created_by WHERE dp.dossier_id=? ORDER BY dp.paid_at, dp.id', [d.id]);
-  res.json({ ...d, ...totals, payments, offer, items, history, team, client, tasks, carts, progress: { ...progress, quota, monthly } });
+  // Échéancier (factures mensuelles) et accès du client à son espace
+  const bill = await billingFor(d.id);
+  const account = d.client_user_id ? await one('SELECT id, email, last_login_at, must_change_password, active FROM users WHERE id=?', [d.client_user_id]) : null;
+  const files = await one('SELECT COUNT(*) n FROM client_files WHERE prospect_id=?', [d.prospect_id]);
+  res.json({ ...d, ...totals, payments, billing: bill, account: u.role === 'client' ? null : account, files_count: Number(files?.n) || 0,
+    offer, items, history, team, client, tasks, carts, progress: { ...progress, quota, monthly } });
 }));
 
 // Correction d'un dossier (direction, responsable communication) : formule, montant, paiement,
@@ -127,13 +140,19 @@ router.patch('/:id', allow(...EDITORS), wrap(async (req, res) => {
   if (b.service_type) f.service_type = b.service_type;
   if (b.engagement_months !== undefined) f.engagement_months = [1, 3, 6, 12].includes(Number(b.engagement_months)) ? Number(b.engagement_months) : null;
   if (b.title) f.title = String(b.title).slice(0, 200);
+  // Numéro du contrat papier (dossiers signés avant la numérotation automatique, ou correction)
+  if (b.contract_no !== undefined && String(b.contract_no ?? '') !== String(d.contract_no ?? '')) {
+    if (String(b.contract_no ?? '').trim() === '') await q('UPDATE dossiers SET contract_no=NULL WHERE id=?', [d.id]);
+    else await setContractNo(d.id, b.contract_no);
+    await log(d.id, req.user.id, d.status, `Numéro de contrat : ${String(b.contract_no ?? '').trim() || 'retiré'}${d.contract_no ? ` (avant : ${d.contract_no})` : ''}`);
+  }
   if (b.status && b.status !== d.status) {
     if (!STATUSES.includes(b.status)) throw new HttpError(400, 'Statut invalide');
     f.status = b.status;
   }
   const keys = Object.keys(f);
-  if (!keys.length) throw new HttpError(400, 'Aucune modification');
-  await q(`UPDATE dossiers SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE id=?`, [...keys.map((k) => f[k]), d.id]);
+  if (!keys.length && b.contract_no === undefined) throw new HttpError(400, 'Aucune modification');
+  if (keys.length) await q(`UPDATE dossiers SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE id=?`, [...keys.map((k) => f[k]), d.id]);
   if (f.status) await log(d.id, req.user.id, f.status, b.note || `Statut corrigé (avant : ${d.status})`);
   let launch = null;
   if (f.payment_status && f.payment_status !== d.payment_status) {
@@ -156,23 +175,26 @@ router.patch('/:id', allow(...EDITORS), wrap(async (req, res) => {
   if (!launch && f.offer_id && (f.status || d.status) === 'creation_en_cours') {
     launch = await launchProduction(d.id, req.user.id);
   }
+  await syncInvoices(d.id);
   res.json({ ok: true, launch });
 }));
 
-// Dossier Drive partagé avec le client pour ses références : renseigné par la direction ou le responsable technique,
-// il apparaît aussitôt dans l'espace client et dans les fiches de l'équipe.
-router.put('/:id/drive', allow('responsable_technique'), wrap(async (req, res) => {
+// Accès du client à son espace : créé à la signature ; ici on le crée s'il manquait (e-mail ajouté après coup)
+// ou on génère un nouveau mot de passe temporaire. Le mot de passe s'affiche une seule fois pour être transmis
+// au client (WhatsApp, SMS) ; il est aussi envoyé par e-mail quand le serveur d'envoi est configuré.
+router.post('/:id/client-access', wrap(async (req, res) => {
   const d = await getDossier(req.params.id);
-  let url = String(req.body?.drive_url || '').trim().slice(0, 500);
-  if (url && !/^https?:\/\//i.test(url)) url = `https://${url}`;
-  if (url && !/^https:\/\/[^\s]+\.[^\s]+/.test(url)) throw new HttpError(400, 'Lien invalide');
-  const before = await one('SELECT drive_url FROM prospects WHERE id=?', [d.prospect_id]);
-  await q('UPDATE prospects SET drive_url=? WHERE id=?', [url || null, d.prospect_id]);
-  if (url && url !== before?.drive_url) {
-    await log(d.id, req.user.id, d.status, 'Dossier Drive de références partagé avec le client');
-    if (d.client_user_id) await notify(d.client_user_id, 'Votre dossier partagé est prêt : déposez-y vos logos, photos et références.', '/espace-client/profil');
+  const u = req.user;
+  const allowed = ['admin', ...EDITORS, ...CASHIERS].includes(u.role) || d.signed_by === u.id || d.cc_id === u.id;
+  if (!allowed) throw new HttpError(403, 'Accès refusé');
+  const r = await ensureClientAccount(d.prospect_id, { email: req.body?.email || null, reset: !!req.body?.reset });
+  if (r.status === 'no_email') throw new HttpError(400, 'Indiquez l’e-mail du client');
+  if (r.password) {
+    await log(d.id, u.id, d.status, r.status === 'created' ? `Accès client créé (${r.email})` : `Nouvel accès temporaire envoyé (${r.email})`);
+    const c = await one('SELECT client_user_id FROM prospects WHERE id=?', [d.prospect_id]);
+    if (c?.client_user_id) await notify(c.client_user_id, 'Bienvenue dans votre espace client : suivez vos projets, validez vos contenus et déposez vos documents.', '/espace-client');
   }
-  res.json({ ok: true, drive_url: url || null });
+  res.json(r);
 }));
 
 // Annulation d'un paiement enregistré par erreur : encaissements supprimés, retour à « Signé · à encaisser »
@@ -185,6 +207,7 @@ async function cancelPayment(d, userId, chosenStatus) {
     await q("UPDATE dossiers SET status='signe' WHERE id=?", [d.id]);
   }
   const t = await q("DELETE FROM tasks WHERE dossier_id=? AND status='a_faire' AND part='creation'", [d.id]);
+  await q('DELETE FROM dossier_invoices WHERE dossier_id=?', [d.id]);
   await q("UPDATE carts SET status='confirmee' WHERE dossier_id=? AND status IN ('en_production','livree')", [d.id]);
   await log(d.id, userId, chosenStatus || 'signe',
     `Paiement annulé (erreur) : ${Number(removed.n).toLocaleString('fr-FR')} DA retirés des encaissements, ${t.affectedRows} tâche(s) non commencée(s) supprimée(s)`);
@@ -203,7 +226,9 @@ router.post('/:id/payments', allow(...CASHIERS), wrap(async (req, res) => {
   const m = money(await one(`SELECT ${MONEY} FROM dossiers d LEFT JOIN offers o ON o.id=d.offer_id WHERE d.id=?`, [d.id]));
   const rest = Math.max(0, m.contract_total - m.paid_total);
   if (d.signed_by) await notify(d.signed_by, `Encaissement de ${amount.toLocaleString('fr-FR')} DA pour ${d.client_name}${rest ? ` · reste ${rest.toLocaleString('fr-FR')} DA` : ' · contrat soldé'}.`, '/dashboard/dossiers');
-  res.json({ ok: true, rest });
+  if (d.client_user_id) await notify(d.client_user_id, `Paiement de ${amount.toLocaleString('fr-FR')} DA bien reçu. Merci !`, '/espace-client/projets');
+  await syncInvoices(d.id);
+  res.json({ ok: true, rest, billing: await billingFor(d.id) });
 }));
 
 router.delete('/:id/payments/:pid', allow(...CASHIERS), wrap(async (req, res) => {
@@ -239,6 +264,7 @@ router.post('/:id/confirm-payment', allow(...CASHIERS), wrap(async (req, res) =>
   const rest = Math.max(0, m.contract_total - amount);
   await log(d.id, req.user.id, 'paiement_confirme', `${{ complet: 'Paiement complet', mensuel: '1re mensualité', acompte: 'Acompte' }[plan]} : ${amount.toLocaleString('fr-FR')} DA${rest ? ` · reste ${rest.toLocaleString('fr-FR')} DA` : ''}`);
   const launch = await launchProduction(d.id, req.user.id);
+  await syncInvoices(d.id);
   res.json({ ok: true, launch });
 }));
 

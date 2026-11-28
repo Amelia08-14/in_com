@@ -1,6 +1,6 @@
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 
-export type User = { id: number; name: string; role: string; email: string; roles?: string[] };
+export type User = { id: number; name: string; role: string; email: string; roles?: string[]; must_change_password?: boolean };
 
 export function getToken() {
   if (typeof window === 'undefined') return null;
@@ -70,3 +70,35 @@ export const fmtDate = (s?: string | null, withTime = false) => {
 };
 
 export const fmtDA = (n?: number | null) => (n == null ? '—' : `${Number(n).toLocaleString('fr-FR')} DA`);
+
+// ───────── Documents du client (fichiers déposés dans le CRM) ─────────
+export type FileRow = { id: number; name: string; category: string; mime?: string; size: number; created_at?: string; uploaded_by?: number; uploaded_by_name?: string; uploaded_by_role?: string };
+
+// Dépôt d'un fichier : envoyé tel quel, son nom et sa catégorie dans l'adresse (25 Mo maximum)
+export async function uploadFile(file: File, o: { prospect_id?: number | null; dossier_id?: number | null; category?: string } = {}): Promise<FileRow> {
+  if (file.size > 25 * 1024 * 1024) throw new Error(`${file.name} : fichier trop volumineux (25 Mo maximum)`);
+  const token = getToken();
+  const res = await fetch(`${API_URL}/files${qs({ prospect_id: o.prospect_id, dossier_id: o.dossier_id, category: o.category || 'document', name: file.name, type: file.type })}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: file,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || (res.status === 413 ? 'Fichier trop volumineux' : 'Envoi impossible'));
+  return data;
+}
+
+// Ouverture d'un document : téléchargé avec la session, puis affiché (images, PDF) ou enregistré
+export async function openFile(f: FileRow) {
+  const w = typeof window !== 'undefined' && /image|pdf/.test(f.mime || '') ? window.open('', '_blank') : null;
+  const res = await fetch(`${API_URL}/files/${f.id}/download`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) { w?.close(); throw new Error((await res.json().catch(() => ({}))).error || 'Document indisponible'); }
+  const url = URL.createObjectURL(await res.blob());
+  if (w) { w.location.href = url; } else {
+    const a = document.createElement('a');
+    a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+export const fmtSize = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round(n / 1024))} Ko`);

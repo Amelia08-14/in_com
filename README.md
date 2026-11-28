@@ -24,7 +24,7 @@ Node.js 26, MySQL 8.4 LTS et PHP 8.4 (pour Adminer). Sous Windows, WAMP fournit 
 ./scripts/stop-mysql.sh
 ```
 
-Comptes de démo : `<role>@incom.dz` / `incom2026` (boutons sur la page de connexion), par ex. `ceo@`, `sedentaire@`, `terrain@`, `resp.com@`, `resp.tech@`, `cc@`, `gd@`, `cm@`, `client@`.
+Comptes de démo : `<role>@incom.dz` / `incom2026` (boutons sur la page de connexion), par ex. `ceo@`, `sedentaire@`, `terrain@`, `resp.com@`, `cc@`, `gd@`, `cm@`, `client@`.
 
 ## Rôles et modules
 
@@ -33,8 +33,7 @@ Comptes de démo : `<role>@incom.dz` / `incom2026` (boutons sur la page de conne
 | Commercial sédentaire | Univers (tous secteurs), Reporting (appels), Deals, Calendrier, SAV, Commandes client |
 | Commercial terrain | Univers (ses secteurs), Reporting (visites), Deals attribués, Calendrier |
 | Responsable commercial | Tout le commercial + attribution des deals terrain, demandes du site |
-| Responsable communication | Dossiers (paiement → CC → répartition), quotas, tâches, validation, équipe GD |
-| Responsable technique | Validation technique, réattribution, attribution clients ↔ GD, statistiques équipe |
+| Responsable communication | Dossiers (paiement → CC → répartition), quotas, tâches, validation interne des conceptions, réattribution, attribution clients ↔ GD, statistiques équipe (reprend l'ancien profil Responsable technique, supprimé) |
 | Chargé de clientèle | Ses dossiers, présentation au client, validation / modification |
 | Graphiste (et production) | Tâches du jour (création / modification), clients, suivi validation, reporting auto |
 | Community manager | Contenus validés à publier |
@@ -62,8 +61,18 @@ Règles automatiques implémentées (d'après les workflows) : passage en Qualif
 ## Flux de production (migration `007_flux_roles_drive.sql`)
 
 - **Paiement = lancement** : dès que le paiement est confirmé (bouton « Confirmer le paiement » ou paiement passé à « Payé »), le CRM attribue l'équipe selon la prestation (chargé de clientèle, graphiste, community manager, photographe, développeur ou media buyer), en choisissant le collaborateur le moins chargé, passe le dossier en création et crée les tâches du jour selon la formule (posts, stories et reels). Chacun est notifié ; le client aussi. Un rôle sans collaborateur disponible ou une formule manquante est signalé à la direction et au responsable communication.
-- **Dossier Drive de références** : la direction ou le responsable technique colle le lien d'un dossier Drive partagé dans le dossier client ; il apparaît aussitôt dans « Mon profil » du client (notifié) et dans les fiches, tâches et listes de l'équipe.
+- **Documents du client** (remplace le dossier Drive, migration 014) : contrat, charte, logos et photos sont déposés directement dans le CRM, par le client (« Mes documents ») ou par l'équipe qui le suit. Ils s'ouvrent depuis le dossier, la tâche du graphiste et « Clients & quotas ».
 - **Plusieurs rôles** : la direction ajoute des rôles supplémentaires à un compte (menu Utilisateurs). La personne passe d'un rôle à l'autre dans le menu, sous son nom ; elle apparaît dans les listes d'attribution de chacun de ses rôles.
+
+## Retours des responsables (migration `014_retours_responsables.sql`)
+
+- **Offres** : Essentiel, Pro et Premium deviennent **Visibilité**, **Fidélisation** et **Croissance** (Offre 1, 2, 3), avec sous-titre, description et objectif modifiables dans « Site web ». Les codes internes (`essentiel`, `pro`, `premium`) ne changent pas.
+- **Numéro de contrat** : un seul compteur pour le bureau et le terrain. À la signature, le CRM propose le prochain numéro (dernier + 1) et refuse un numéro déjà pris. L'Univers affiche le dernier contrat signé et le prochain numéro libre. Les contrats signés avant la numérotation se saisissent dans « Modifier le dossier ».
+- **Accès client automatique** : à la signature, un compte client est créé avec l'e-mail du client et un mot de passe temporaire (envoyé par e-mail si le SMTP est configuré, affiché au commercial pour le transmettre). Le client choisit son mot de passe à la première connexion. Le dossier permet de créer ou renvoyer l'accès.
+- **Échéancier** : une facture par mois, à la même date que le premier paiement, créée automatiquement chaque jour où une échéance arrive. Le retard se calcule à partir des encaissements réels (les paiements soldent les échéances dans l'ordre) : un client à jour n'est jamais signalé en retard.
+- **Agenda & bilan** (`/dashboard/planning`) : tâches, rendez-vous et échéances au même endroit, prévu / réalisé / en retard, par période et par personne, imprimable.
+- **Tableau de bord** : tâches du jour et factures générées par le serveur chaque jour (plus besoin d'ouvrir « Mes tâches »), validations comptées à leur vraie date, fuseau horaire de l'Algérie partout, actualisation automatique chaque minute, version mobile avec menu latéral (profil, changement de rôle, déconnexion).
+- **Responsable technique** : profil supprimé, ses missions passent au Responsable communication (comptes existants convertis par la migration).
 
 ## Points à valider
 

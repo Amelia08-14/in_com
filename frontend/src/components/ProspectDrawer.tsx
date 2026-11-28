@@ -1,5 +1,6 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import ClientFiles from '@/components/ClientFiles';
 import { useState } from 'react';
 import { Badge, Modal, useAction, useData } from '@/components/ui';
 import { api, fmtDate } from '@/lib/api';
@@ -49,7 +50,7 @@ function EditProspect({ p, onCancel, onSaved }: { p: any; onCancel: () => void; 
           <label className="field"><span>Source</span>
             <select className="select" value={f.source} onChange={set('source')}>{Object.entries(SOURCE_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
           </label>
-          {input('documents_url', 'Lien des documents')}
+          
         </>}
       </div>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
@@ -85,7 +86,8 @@ export default function ProspectDrawer({ id, onClose, onChanged }: { id: number;
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Badge map={PROSPECT_LABEL} value={p.label} />
             <span className="badge neutral">{SOURCE_LABEL[p.source]}</span>
-            {p.offer && <span className="badge navy">Formule {p.offer}</span>}
+            {p.contract_no && <span className="badge accent">Contrat N° {p.contract_no}</span>}
+            {p.offer && <span className="badge navy">Offre {p.offer}</span>}
           </div>
           <div className="grid-3">
             <div className="kpi"><span>Visites</span><b>{p.visits}</b></div>
@@ -99,22 +101,24 @@ export default function ProspectDrawer({ id, onClose, onChanged }: { id: number;
             <dt>Téléphone</dt><dd>{p.phone ? <a href={`tel:${p.phone}`}>{p.phone}</a> : '—'}</dd>
             <dt>Secteur</dt><dd>{p.sector || '—'}</dd>
             <dt>Adresse</dt><dd>{p.address || '—'} {p.maps_url && <a href={p.maps_url} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)' }}>· Maps</a>}</dd>
-            {p.documents_url && <><dt>Documents</dt><dd><a href={p.documents_url} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)' }}>Ouvrir le dossier</a></dd></>}
             {p.team?.length > 0 && <><dt>Équipe</dt><dd>{p.team.map((t: any) => `${t.name} (${ROLE_LABELS[t.role] || t.role})`).join(', ')}</dd></>}
           </dl>
+          {p.label === 'client' && <ClientFiles prospectId={p.id} compact />}
           {p.deals?.length > 0 && (
             <div>
               <h4 style={{ fontSize: 15, marginBottom: 8 }}>Deals</h4>
-              <table className="t">
-                <tbody>
-                  {p.deals.map((d: any) => (
-                    <tr key={d.id}>
-                      <td>Deal {d.type}</td><td><Badge map={DEAL_STATUS} value={d.status} /></td>
-                      <td>par {d.created_by_name}{d.assigned_name ? ` → ${d.assigned_name}` : ''}</td><td>{fmtDate(d.created_at)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="table-scroll">
+                <table className="t">
+                  <tbody>
+                    {p.deals.map((d: any) => (
+                      <tr key={d.id}>
+                        <td>Deal {d.type}</td><td><Badge map={DEAL_STATUS} value={d.status} /></td>
+                        <td>par {d.created_by_name}{d.assigned_name ? ` → ${d.assigned_name}` : ''}</td><td>{fmtDate(d.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
           <div>

@@ -5,7 +5,7 @@ import { Badge, Modal, PageHead, useData, useToast, Empty } from '@/components/u
 import { api, qs, fmtDate } from '@/lib/api';
 import { useMe } from '@/lib/me';
 import { DEAL_STATUS, PROSPECT_LABEL, REASON_LABEL } from '@/lib/labels';
-import SignFields, { EMPTY_SIGN, signBody, signReady, type Sign } from '@/components/SignFields';
+import SignFields, { EMPTY_SIGN, SignedResult, signBody, signReady, type Sign } from '@/components/SignFields';
 
 // Raisons proposées : appel (sédentaire) ou visite (terrain). Le responsable commercial a les deux listes.
 const CALL = ['prospect', 'interesse', 'devis_demande', 'rappel', 'injoignable', 'reflexion', 'relance_sedentaire', 'relance_terrain', 'relance_visite',
@@ -38,7 +38,7 @@ const RULES: Record<string, string> = {
   promesse: 'La fiche passe en Promesse de signature.',
   pas_interesse: 'Enregistré dans l’historique : la fiche reste dans l’Univers pour une relance plus tard.',
   deja_prestataire: 'Enregistré dans l’historique : notez le nom de l’agence actuelle dans les notes.',
-  budget: 'Enregistré dans l’historique : proposez plus tard un pack plus petit ou un service à la carte.',
+  budget: 'Enregistré dans l’historique : proposez plus tard une offre plus petite ou un service à la carte.',
   mauvais_numero: 'Noté sur la fiche : corrigez le numéro si vous le trouvez.',
   ferme: 'Noté sur la fiche : vérifiez l’adresse avant de repasser.',
   a_eviter: 'La fiche passe en À éviter.',
@@ -57,6 +57,7 @@ function ReportForm({ onClose, onDone }: { onClose: () => void; onDone: () => vo
   const [notes, setNotes] = useState('');
   const [sign, setSign] = useState<Sign>(EMPTY_SIGN);
   const [effects, setEffects] = useState<string[] | null>(null);
+  const [signed, setSigned] = useState<any>(null);
   const { data: sectors } = useData<any[]>('/sectors');
   // Le responsable commercial (et la direction) déclare un appel ou une visite, comme les deux équipes
   const manager = ['admin', 'responsable_commercial'].includes(me.role);
@@ -77,6 +78,7 @@ function ReportForm({ onClose, onDone }: { onClose: () => void; onDone: () => vo
       else body.prospect = { ...np, name };
       const r = await api('/reports', { body });
       setEffects(r.effects.length ? r.effects : ['Enregistré dans votre reporting du jour.']);
+      setSigned(r.signed);
       onDone();
     } catch (e: any) { toast(e.message, true); }
   }
@@ -94,7 +96,10 @@ function ReportForm({ onClose, onDone }: { onClose: () => void; onDone: () => vo
       </>}
     >
       {effects ? (
-        <div className="effects">{effects.map((e) => <div key={e}>✓ {e}</div>)}</div>
+        <>
+          <div className="effects">{effects.map((e) => <div key={e}>✓ {e}</div>)}</div>
+          <SignedResult signed={signed} />
+        </>
       ) : (
         <>
           {manager && (
@@ -163,7 +168,7 @@ function ReportForm({ onClose, onDone }: { onClose: () => void; onDone: () => vo
             </select>
           </label>
           {reason && <div className="notice">{RULES[reason]}</div>}
-          {reason === 'signe' && <SignFields value={sign} onChange={setSign} />}
+          {reason === 'signe' && <SignFields value={sign} onChange={setSign} email={picked?.email} />}
           <label className="field"><span>Notes</span><textarea className="textarea" value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
         </>
       )}

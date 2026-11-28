@@ -67,7 +67,8 @@ function ActivityChart({ labels, series }: { labels: string[]; series: Serie[] }
   };
   return (
     <div ref={wrap} className="chart-wrap">
-      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} onPointerMove={onMove} onPointerLeave={() => setHover(null)} role="img" aria-label="Activité quotidienne sur la période">
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} onPointerMove={onMove} onPointerDown={onMove}
+        onPointerLeave={(e) => e.pointerType === 'mouse' && setHover(null)} role="img" aria-label="Activité quotidienne sur la période">
         {[0, 1, 2, 3, 4].map((k) => (
           <g key={k}>
             <line x1={pl} x2={W - pr} y1={y(k * step)} y2={y(k * step)} className={k ? 'grid' : 'axis'} />
@@ -94,7 +95,7 @@ function ActivityChart({ labels, series }: { labels: string[]; series: Serie[] }
         )}
       </svg>
       {hover !== null && hover < labels.length && (
-        <div className="viz-tip" style={{ left: Math.min(W - 190, Math.max(0, x(hover) + 12)), top: 8 }}>
+        <div className="viz-tip" style={{ left: x(hover) + 12 + 200 > W ? Math.max(0, x(hover) - 212) : x(hover) + 12, top: 8 }}>
           <b>{fmtDay(labels[hover])}</b>
           {series.map((s) => (
             <div key={s.key} className="tip-row"><i style={{ background: s.color }} /><span>{s.label}</span><strong>{s.data[hover]}</strong></div>
@@ -228,7 +229,7 @@ export default function AdminDashboard({ data, period, setPeriod, name }: { data
     <div className="dash">
       <header className="dash-head">
         <div>
-          <div className="eyebrow">Direction</div>
+          <div className="eyebrow">Direction{data.refreshed_at ? ` · à jour à ${new Date(data.refreshed_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : ''}</div>
           <h1>{hour < 18 ? 'Bonjour' : 'Bonsoir'}, {name.split(' ')[0]}.</h1>
           <p>Voici ce qui s’est passé sur les {data.days} derniers jours, comparé aux {data.days} jours précédents.</p>
         </div>
@@ -273,7 +274,7 @@ export default function AdminDashboard({ data, period, setPeriod, name }: { data
       <div className="dash-grid">
         {show('activity') && <section className="panel span-2">
           <div className="panel-head">
-            <div><h2>Activité quotidienne</h2><p>Survolez le graphique pour voir le détail d’un jour.</p></div>
+            <div><h2>Activité quotidienne</h2><p>Survolez ou touchez le graphique pour voir le détail d’un jour.</p></div>
             <div className="legend">
               {all.map((s) => (
                 <button key={s.key} className={hidden.includes(s.key) ? 'off' : ''} aria-pressed={!hidden.includes(s.key)}
@@ -371,16 +372,17 @@ export default function AdminDashboard({ data, period, setPeriod, name }: { data
         </section>}
 
         {show('production') && <section className="panel span-3">
-          <div className="panel-head"><div><h2>Production</h2><p>Charge de chaque collaborateur. Taux de validation du premier coup : <b>{data.firstTime}</b>.</p></div><Link href="/dashboard/taches" className="panel-link">Tâches</Link></div>
+          <div className="panel-head"><div><h2>Production</h2><p>Charge de chaque collaborateur. Taux de validation du premier coup : <b>{data.firstTime}</b>.</p></div><Link href="/dashboard/planning" className="panel-link">Agenda &amp; bilan</Link></div>
           <div className="prod-grid">
             {data.production.map((t: any) => (
               <div key={t.name} className={`prod-card ${Number(t.late) ? 'late' : ''}`}>
                 <span className="avatar" aria-hidden="true">{t.name.split(' ').map((p: string) => p[0]).slice(0, 2).join('').toUpperCase()}</span>
                 <div className="prod-who"><b>{t.name}</b><small>{ROLE_LABELS[t.role]}</small></div>
                 <div className="prod-stats">
-                  <span><b>{t.today || 0}</b> aujourd’hui</span>
-                  <span className={Number(t.late) ? 'warn' : ''}><b>{t.late || 0}</b> en retard</span>
-                  <span><b>{t.done || 0}</b> validées</span>
+                  <span><b>{Number(t.today) || 0}</b> aujourd’hui</span>
+                  <span className={Number(t.late) ? 'warn' : ''}><b>{Number(t.late) || 0}</b> en retard</span>
+                  <span><b>{Number(t.in_review) || 0}</b> en validation</span>
+                  <span><b>{Number(t.done) || 0}</b> validées</span>
                 </div>
               </div>
             ))}

@@ -44,6 +44,40 @@ function Bell({ space }: { space: Space }) {
   );
 }
 
+// Accès temporaire (créé à la signature ou renvoyé par l'équipe) : le nouveau mot de passe est exigé avant tout
+function FirstPassword({ onDone }: { onDone: () => void }) {
+  const [f, setF] = useState({ current: '', password: '', confirm: '' });
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (f.password.length < 8) return setErr('Choisissez au moins 8 caractères.');
+    if (f.password !== f.confirm) return setErr('Les deux mots de passe ne sont pas identiques.');
+    setBusy(true);
+    try { await api('/me/password', { body: { current: f.current, password: f.password } }); onDone(); } catch (x) { setErr((x as Error).message); }
+    setBusy(false);
+  };
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
+  return (
+    <div className="modal-backdrop">
+      <form className="modal" role="dialog" aria-modal aria-labelledby="first-pw" onSubmit={submit}>
+        <div className="modal-head"><h3 id="first-pw">Choisissez votre mot de passe</h3></div>
+        <div className="modal-body">
+          <p style={{ margin: 0, color: 'var(--muted)' }}>Vous êtes connecté avec un mot de passe temporaire. Choisissez le vôtre pour sécuriser votre espace.</p>
+          <label className="field"><span>Mot de passe temporaire reçu</span><input className="input" type="password" autoComplete="current-password" value={f.current} onChange={set('current')} required /></label>
+          <label className="field"><span>Nouveau mot de passe (8 caractères minimum)</span><input className="input" type="password" autoComplete="new-password" value={f.password} onChange={set('password')} required /></label>
+          <label className="field"><span>Confirmer le nouveau mot de passe</span><input className="input" type="password" autoComplete="new-password" value={f.confirm} onChange={set('confirm')} required /></label>
+          {err && <p className="form-err">{err}</p>}
+        </div>
+        <div className="modal-foot">
+          <button type="button" className="btn btn-ghost" onClick={logout}>Se déconnecter</button>
+          <button className="btn btn-primary" disabled={busy}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 // Bandeau de l'espace client tant que le profil est incomplet (sauf sur la page profil elle-même)
 function ProfileBanner({ path }: { path: string }) {
   const [missing, setMissing] = useState<string[]>([]);
@@ -67,6 +101,16 @@ export default function AppShell({ space, children }: { space: Space; children: 
   const path = usePathname();
   const [me, setMe] = useState<User | null>(null);
   const home = space === 'client' ? CLIENT_HOME : TEAM_HOME;
+  // Menu latéral en tiroir sur mobile : se ferme à chaque changement de page et avec Échap
+  const [menu, setMenu] = useState(false);
+  useEffect(() => { setMenu(false); }, [path]);
+  useEffect(() => {
+    if (!menu) return;
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false);
+    window.addEventListener('keydown', esc);
+    document.body.classList.add('menu-open');
+    return () => { window.removeEventListener('keydown', esc); document.body.classList.remove('menu-open'); };
+  }, [menu]);
 
   useEffect(() => {
     if (!getToken()) { router.replace(`${home}/connexion?next=${encodeURIComponent(path)}`); return; }
@@ -89,8 +133,10 @@ export default function AppShell({ space, children }: { space: Space; children: 
   return (
     <UserCtx.Provider value={me}>
       <ToastProvider>
-        <div className={`app space-${space}`}>
-          <aside className="side">
+        <div className={`app space-${space} ${menu ? 'menu-on' : ''}`}>
+          <div className="side-backdrop" onClick={() => setMenu(false)} aria-hidden="true" />
+          <aside className="side" id="app-menu" aria-label="Menu principal">
+            <button className="side-close" onClick={() => setMenu(false)} aria-label="Fermer le menu">×</button>
             <Link href="/" style={{ padding: '4px 6px' }}><Logo /></Link>
             <div className="who">
               <b>{me.name}</b>
@@ -128,6 +174,10 @@ export default function AppShell({ space, children }: { space: Space; children: 
           </aside>
           <div className="main">
             <div className="topbar">
+              <button className="menu-btn" onClick={() => setMenu(true)} aria-label="Ouvrir le menu" aria-expanded={menu} aria-controls="app-menu">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+              </button>
+              <Link href={home} className="topbar-logo" aria-label="Accueil"><Logo light={false} compact /></Link>
               <span className="date">{today}</span>
               <Bell space={space} />
             </div>
@@ -137,6 +187,7 @@ export default function AppShell({ space, children }: { space: Space; children: 
             </div>
           </div>
         </div>
+        {me.must_change_password && <FirstPassword onDone={() => { const u = { ...me, must_change_password: false }; setMe(u); const t = getToken(); if (t) setSession(t, u); }} />}
       </ToastProvider>
     </UserCtx.Provider>
   );

@@ -1,6 +1,6 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Kpi, useData, Empty } from '@/components/ui';
 import { useMe } from '@/lib/me';
@@ -13,8 +13,7 @@ const QUICK: Record<string, [string, string][]> = {
   commercial_sedentaire: [['/dashboard/reporting?new=1', 'Déclarer un appel'], ['/dashboard/deals', 'Mes deals'], ['/dashboard/commandes', 'Commandes à valider']],
   commercial_terrain: [['/dashboard/reporting?new=1', 'Déclarer une visite'], ['/dashboard/calendrier', 'Mes RDV'], ['/dashboard/univers', 'Mon secteur']],
   responsable_commercial: [['/dashboard/deals?status=a_attribuer', 'Attribuer les deals'], ['/dashboard/reporting', 'Reporting équipe'], ['/dashboard/demandes', 'Demandes du site']],
-  responsable_communication: [['/dashboard/dossiers?status=signe', 'Vérifier les paiements'], ['/dashboard/dossiers', 'Tous les dossiers'], ['/dashboard/equipe-gd', 'Charge de l’équipe']],
-  responsable_technique: [['/dashboard/validation', 'Valider les conceptions'], ['/dashboard/equipe-gd', 'Statistiques équipe'], ['/dashboard/clients', 'Attribuer les clients']],
+  responsable_communication: [['/dashboard/validation', 'Valider les conceptions'], ['/dashboard/planning', 'Agenda & bilan'], ['/dashboard/dossiers?status=retard', 'Paiements en retard'], ['/dashboard/clients', 'Attribuer les clients']],
   charge_clientele: [['/dashboard/validation', 'Présenter aux clients'], ['/dashboard/dossiers', 'Mes dossiers'], ['/dashboard/sav', 'SAV']],
   graphiste: [['/dashboard/taches', 'Mes tâches du jour'], ['/dashboard/mon-reporting', 'Ma progression']],
   community_manager: [['/dashboard/validation', 'Contenus à publier']],
@@ -26,7 +25,15 @@ export default function Dashboard() {
   const me = useMe();
   const [period, setPeriod] = useState(30);
   const isAdmin = me.role === 'admin';
-  const { data } = useData<any>(isAdmin ? `/dashboard?period=${period}` : '/dashboard', [period]);
+  const { data, reload } = useData<any>(isAdmin ? `/dashboard?period=${period}` : '/dashboard', [period]);
+  // Toujours à jour : rechargé chaque minute et à chaque retour sur l'onglet ou l'application (téléphone)
+  useEffect(() => {
+    const t = setInterval(() => { if (document.visibilityState === 'visible') reload(); }, 60000);
+    const back = () => { if (document.visibilityState === 'visible') reload(); };
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('focus', back);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', back); window.removeEventListener('focus', back); };
+  }, [reload]);
   if (isAdmin) return <AdminDashboard data={data?.admin ? data : null} period={period} setPeriod={setPeriod} name={me.name} />;
   const quick = QUICK[me.role] || QUICK.graphiste;
   const hour = new Date().getHours();
@@ -47,7 +54,31 @@ export default function Dashboard() {
 
       {data?.kpis && (
         <div className="kpis">
-          {data.kpis.map((k: any) => <Kpi key={k.label} {...k} />)}
+          {data.kpis.map((k: any) => k.link
+            ? <Link key={k.label} href={k.link} className="kpi-a"><Kpi {...k} /></Link>
+            : <Kpi key={k.label} {...k} />)}
+        </div>
+      )}
+      {data?.refreshed_at && <p className="refreshed" style={{ margin: '-10px 0 16px' }}>Mis à jour à {new Date(data.refreshed_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })} · actualisé automatiquement</p>}
+
+      {data?.production && (
+        <div className="card">
+          <h2>Charge de la production</h2>
+          <p className="progress-line" style={{ margin: '-6px 0 12px' }}>À faire aujourd’hui, en retard, rendues en attente de validation, et validées sur 30 jours.</p>
+          <div className="prod-grid">
+            {data.production.map((t: any) => (
+              <Link key={t.id} href="/dashboard/planning" className={`prod-card ${Number(t.late) ? 'late' : ''}`}>
+                <span className="avatar" aria-hidden="true">{t.name.split(' ').map((x: string) => x[0]).slice(0, 2).join('').toUpperCase()}</span>
+                <div className="prod-who"><b>{t.name}</b><small>{ROLE_LABELS[t.role]}</small></div>
+                <div className="prod-stats">
+                  <span><b>{Number(t.today) || 0}</b> aujourd’hui</span>
+                  <span className={Number(t.late) ? 'warn' : ''}><b>{Number(t.late) || 0}</b> en retard</span>
+                  <span><b>{Number(t.in_review) || 0}</b> en validation</span>
+                  <span><b>{Number(t.done) || 0}</b> validées</span>
+                </div>
+              </Link>
+            ))}
+          </div>
         </div>
       )}
 
@@ -55,19 +86,21 @@ export default function Dashboard() {
         <div className="card">
           <h2>Programme du jour</h2>
           {data.today.length === 0 ? <Empty>Aucun rendez-vous programmé aujourd’hui.</Empty> : (
-            <table className="t">
-              <tbody>
-                {data.today.map((d: any) => (
-                  <tr key={d.id}>
-                    <td style={{ width: 90 }}><b>{d.scheduled_at.slice(11, 16)}</b></td>
-                    <td><b>{d.prospect_name}</b><span className="sub">{d.address}</span></td>
-                    <td>{d.kind === 'passage_bureau' ? 'Passage bureau' : d.kind === 'appel' ? 'Appel' : 'RDV terrain'}</td>
-                    <td><a href={`tel:${d.phone}`} className="btn btn-ghost btn-xs">{d.phone}</a></td>
-                    <td className="row-actions"><Link href="/dashboard/calendrier" className="btn btn-dark btn-xs">Donner l’issue</Link></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="table-scroll">
+              <table className="t">
+                <tbody>
+                  {data.today.map((d: any) => (
+                    <tr key={d.id}>
+                      <td style={{ width: 90 }}><b>{d.scheduled_at.slice(11, 16)}</b></td>
+                      <td><b>{d.prospect_name}</b><span className="sub">{d.address}</span></td>
+                      <td>{d.kind === 'passage_bureau' ? 'Passage bureau' : d.kind === 'appel' ? 'Appel' : 'RDV terrain'}</td>
+                      <td><a href={`tel:${d.phone}`} className="btn btn-ghost btn-xs">{d.phone}</a></td>
+                      <td className="row-actions"><Link href="/dashboard/calendrier" className="btn btn-dark btn-xs">Donner l’issue</Link></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       )}
@@ -97,14 +130,16 @@ export default function Dashboard() {
       {data?.team && (
         <div className="card">
           <h2>Activité de l’équipe commerciale</h2>
-          <table className="t">
-            <thead><tr><th>Commercial</th><th>Rôle</th><th>Aujourd’hui</th><th>Ce mois</th></tr></thead>
-            <tbody>
-              {data.team.map((t: any) => (
-                <tr key={t.name}><td><b>{t.name}</b></td><td>{ROLE_LABELS[t.role]}</td><td>{t.today || 0}</td><td>{t.month}</td></tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-scroll">
+            <table className="t">
+              <thead><tr><th>Commercial</th><th>Rôle</th><th>Aujourd’hui</th><th>Ce mois</th></tr></thead>
+              <tbody>
+                {data.team.map((t: any) => (
+                  <tr key={t.name}><td><b>{t.name}</b></td><td>{ROLE_LABELS[t.role]}</td><td>{t.today || 0}</td><td>{t.month}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

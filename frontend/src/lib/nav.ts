@@ -37,21 +37,23 @@ const carts: NavItem = { href: '/dashboard/paniers', label: 'Paniers et devis', 
 const team: NavItem = { href: '/dashboard/collaborateurs', label: 'Collaborateurs', icon: I.users };
 const site: NavItem = { href: '/dashboard/site', label: 'Site web', icon: I.globe };
 const myDossiers: NavItem = { ...dossiers, label: 'Mes dossiers' };
+// Agenda & bilan : tâches, rendez-vous et échéances au même endroit, prévu et réalisé
+const planning: NavItem = { href: '/dashboard/planning', label: 'Agenda & bilan', icon: I.cal };
 
 export const NAV: Record<string, NavItem[]> = {
-  admin: [dash, univers, reporting, deals, cal, dossiers, clients, tasks, validation, gdTeam, sav, orders, carts, leads, team, usersNav, site],
-  responsable_commercial: [dash, univers, reporting, deals, cal, carts, leads, dossiers, sav, orders, team],
-  commercial_sedentaire: [dash, leads, univers, reporting, deals, cal, carts, sav, orders, team],
-  commercial_terrain: [dash, univers, reporting, deals, cal, carts, team],
-  responsable_communication: [dash, dossiers, clients, tasks, validation, gdTeam, sav, team],
-  responsable_technique: [dash, validation, tasks, dossiers, clients, gdTeam, sav, team],
-  charge_clientele: [dash, dossiers, validation, clients, sav, team],
-  graphiste: [dash, { ...tasks, label: 'Mes tâches' }, myDossiers, { ...clients, label: 'Mes clients' }, { ...validation, label: 'Suivi validation' }, myStats, team],
-  photographe: [dash, { ...tasks, label: 'Mes tâches' }, myDossiers, { ...clients, label: 'Mes clients' }, myStats, team],
-  developpeur: [dash, { ...tasks, label: 'Mes tâches' }, myDossiers, { ...clients, label: 'Mes clients' }, sav, team],
-  media_buyer: [dash, { ...tasks, label: 'Mes tâches' }, myDossiers, { ...clients, label: 'Mes clients' }, team],
-  community_manager: [dash, { ...validation, label: 'À valider et publier' }, dossiers, { ...clients, label: 'Mes clients' }, team],
-  recouvrement: [dash, { ...dossiers, label: 'Dossiers à encaisser' }, orders, sav, team],
+  admin: [dash, planning, univers, reporting, deals, cal, dossiers, clients, tasks, validation, gdTeam, sav, orders, carts, leads, team, usersNav, site],
+  responsable_commercial: [dash, planning, univers, reporting, deals, cal, carts, leads, dossiers, sav, orders, team],
+  commercial_sedentaire: [dash, planning, leads, univers, reporting, deals, cal, carts, sav, orders, team],
+  commercial_terrain: [dash, planning, univers, reporting, deals, cal, carts, team],
+  // Le responsable communication reprend les missions de l'ancien responsable technique
+  responsable_communication: [dash, planning, dossiers, validation, clients, tasks, gdTeam, sav, team],
+  charge_clientele: [dash, planning, dossiers, validation, clients, sav, team],
+  graphiste: [dash, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, { ...validation, label: 'Suivi validation' }, myStats, team],
+  photographe: [dash, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, myStats, team],
+  developpeur: [dash, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, sav, team],
+  media_buyer: [dash, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, team],
+  community_manager: [dash, { ...validation, label: 'À valider et publier' }, planning, dossiers, { ...clients, label: 'Mes clients' }, team],
+  recouvrement: [dash, planning, { ...dossiers, label: 'Dossiers à encaisser' }, orders, sav, team],
 };
 
 // Espace client (/espace-client) : séparé du CRM de l'équipe
@@ -62,6 +64,7 @@ export const CLIENT_NAV: NavItem[] = [
   { href: '/espace-client/a-valider', label: 'À valider', icon: I.check },
   { href: '/espace-client/extras', label: 'Commander un extra', icon: I.cart },
   { href: '/espace-client/support', label: 'Support', icon: I.sav },
+  { href: '/espace-client/documents', label: 'Mes documents', icon: I.folder },
   { href: '/espace-client/profil', label: 'Mon profil', icon: I.team },
 ];
 
