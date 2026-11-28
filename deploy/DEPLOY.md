@@ -170,4 +170,4 @@ Les contrats, logos et photos déposés dans le CRM sont enregistrés sur le ser
 
 Nginx doit accepter les fichiers de 25 Mo : `client_max_body_size 30m;` (voir `nginx-incom.conf`), puis `sudo nginx -t && sudo systemctl reload nginx`.
 
-Mise à jour vers cette version : appliquer `database/migrations/014_retours_responsables.sql` sur la base de production (après une sauvegarde), puis redémarrer l'API. Les comptes « Responsable technique » deviennent « Responsable communication ». Le fuseau horaire de l'Algérie est fixé par l'API elle-même (rien à régler sur le serveur).
+Mise à jour vers cette version : appliquer `database/migrations/014_retours_responsables.sql` sur la base de production (après une sauvegarde), puis redémarrer l'API. Le fuseau horaire de l'Algérie est fixé par l'API elle-même (rien à régler sur le serveur).

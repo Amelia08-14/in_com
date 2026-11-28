@@ -45,8 +45,8 @@ export const NAV: Record<string, NavItem[]> = {
   responsable_commercial: [dash, planning, univers, reporting, deals, cal, carts, leads, dossiers, sav, orders, team],
   commercial_sedentaire: [dash, planning, leads, univers, reporting, deals, cal, carts, sav, orders, team],
   commercial_terrain: [dash, planning, univers, reporting, deals, cal, carts, team],
-  // Le responsable communication reprend les missions de l'ancien responsable technique
-  responsable_communication: [dash, planning, dossiers, validation, clients, tasks, gdTeam, sav, team],
+  responsable_communication: [dash, planning, dossiers, clients, tasks, validation, gdTeam, sav, team],
+  responsable_technique: [dash, planning, validation, tasks, dossiers, clients, gdTeam, sav, team],
   charge_clientele: [dash, planning, dossiers, validation, clients, sav, team],
   graphiste: [dash, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, { ...validation, label: 'Suivi validation' }, myStats, team],
   photographe: [dash, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, myStats, team],

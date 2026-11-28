@@ -49,7 +49,7 @@ const PROSPECT_STATS = `
   (SELECT MAX(d.contract_no) FROM dossiers d WHERE d.prospect_id=p.id) AS contract_no`;
 
 // ───────── Univers ─────────
-router.get('/prospects', allow(...COMMERCIAL, 'responsable_communication', 'charge_clientele'), wrap(async (req, res) => {
+router.get('/prospects', allow(...COMMERCIAL, 'responsable_communication', 'charge_clientele', 'responsable_technique'), wrap(async (req, res) => {
   const { label, sector_id, search, source } = req.query;
   const where = ['1=1'];
   const params = [];
@@ -79,7 +79,7 @@ router.get('/prospects/lookup', allow(...COMMERCIAL), wrap(async (req, res) => {
   res.json(rows);
 }));
 
-router.get('/prospects/:id', allow(...COMMERCIAL, 'responsable_communication', 'charge_clientele'), wrap(async (req, res) => {
+router.get('/prospects/:id', allow(...COMMERCIAL, 'responsable_communication', 'charge_clientele', 'responsable_technique'), wrap(async (req, res) => {
   await scopeProspect(req.user, req.params.id);
   const p = await one(
     `SELECT p.*, s.name AS sector, o.name AS offer, ${PROSPECT_STATS}

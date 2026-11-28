@@ -1,7 +1,7 @@
 SET NAMES utf8mb4;
 -- Retours des responsables (novembre 2026) :
 -- offres renommées, accès client automatique, numéros de contrat, documents dans le CRM (plus de Drive),
--- échéancier mensuel des paiements, et fin du profil Responsable technique (fusionné dans Responsable communication).
+-- et échéancier mensuel des paiements. Les rôles ne changent pas (le Responsable technique reste en place).
 
 -- ───────── 1. Les trois offres : Visibilité, Fidélisation, Croissance ─────────
 ALTER TABLE offers
@@ -63,17 +63,3 @@ CREATE TABLE IF NOT EXISTS dossier_invoices (
   INDEX (due_date),
   FOREIGN KEY (dossier_id) REFERENCES dossiers(id) ON DELETE CASCADE
 );
-
--- ───────── 6. Fin du profil Responsable technique ─────────
--- Ses missions (validation interne, réattribution, attribution des graphistes, statistiques) passent au Responsable communication.
-UPDATE users SET role='responsable_communication' WHERE role='responsable_technique';
-UPDATE users SET extra_roles = NULLIF(TRIM(BOTH ',' FROM REPLACE(CONCAT(',', extra_roles, ','), ',responsable_technique,', ',responsable_communication,')), '')
-  WHERE FIND_IN_SET('responsable_technique', extra_roles);
--- Rôle supplémentaire identique au rôle principal : retiré
-UPDATE users SET extra_roles = NULLIF(TRIM(BOTH ',' FROM REPLACE(CONCAT(',', extra_roles, ','), ',responsable_communication,', ',')), '')
-  WHERE role='responsable_communication' AND FIND_IN_SET('responsable_communication', extra_roles);
-UPDATE IGNORE client_assignments SET role='responsable_communication' WHERE role='responsable_technique';
-DELETE FROM client_assignments WHERE role='responsable_technique';
-ALTER TABLE users MODIFY role ENUM(
-  'admin','responsable_commercial','commercial_sedentaire','commercial_terrain','responsable_communication',
-  'charge_clientele','graphiste','community_manager','photographe','media_buyer','developpeur','recouvrement','client') NOT NULL;

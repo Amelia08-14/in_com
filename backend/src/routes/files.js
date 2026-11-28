@@ -13,7 +13,7 @@ const { notify, wrap, HttpError } = require('../util');
 const DIR = path.resolve(process.env.UPLOAD_DIR || path.join(__dirname, '../../uploads'));
 const CATEGORIES = ['contrat', 'charte', 'logo', 'photo', 'document'];
 // Rôles qui voient tous les clients (et donc tous leurs documents)
-const ALL = ['admin', 'responsable_communication', 'responsable_commercial', 'recouvrement', ...COMMERCIAL];
+const ALL = ['admin', 'responsable_communication', 'responsable_commercial', 'responsable_technique', 'recouvrement', ...COMMERCIAL];
 // Affichés directement dans le navigateur ; tout le reste est téléchargé
 const INLINE = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'];
 
@@ -93,7 +93,7 @@ router.get('/:id/download', wrap(async (req, res) => {
 router.delete('/:id', wrap(async (req, res) => {
   const f = await one('SELECT * FROM client_files WHERE id=?', [req.params.id]);
   if (!f) throw new HttpError(404, 'Document introuvable');
-  const manager = ['admin', 'responsable_communication', 'responsable_commercial'].includes(req.user.role);
+  const manager = ['admin', 'responsable_communication', 'responsable_commercial', 'responsable_technique'].includes(req.user.role);
   if (f.uploaded_by !== req.user.id && !manager) throw new HttpError(403, 'Seule la personne qui l’a déposé, ou un responsable, peut le supprimer');
   await q('DELETE FROM client_files WHERE id=?', [f.id]);
   fs.rm(path.join(DIR, f.path), { force: true }, () => {});

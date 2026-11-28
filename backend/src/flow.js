@@ -297,7 +297,7 @@ async function signClient(prospectId, userId, { documents_url, offer_id, service
 }
 
 // ───────── 5. Tâche de production pour un service ponctuel (devis, formule sur mesure, extra) ─────────
-// Le métier est déduit du nom du service ; le responsable communication peut réattribuer.
+// Le métier est déduit du nom du service ; le responsable technique peut réattribuer.
 function serviceJob(label) {
   const s = String(label).toLowerCase();
   if (/shooting|photo/.test(s)) return { role: 'photographe', type: 'photo' };
@@ -320,7 +320,7 @@ async function createServiceTask({ prospectId, dossierId, label, quantity = 1, b
     if (who) await q('INSERT IGNORE INTO client_assignments (prospect_id, user_id, role, assigned_by) VALUES (?,?,?,?)', [prospectId, who.id, job.role, byUserId]);
   }
   if (!who) {
-    await notifyRole(['responsable_communication', 'admin'], `${origin} à produire pour ${p?.name} : ${label}. Aucun ${job.role} disponible, créez la tâche à la main.`, '/dashboard/taches');
+    await notifyRole(['responsable_technique', 'admin'], `${origin} à produire pour ${p?.name} : ${label}. Aucun ${job.role} disponible, créez la tâche à la main.`, '/dashboard/taches');
     return null;
   }
   const theme = `${quantity > 1 ? `${quantity} × ` : ''}${label} · ${p?.name}`.slice(0, 200);

@@ -249,7 +249,7 @@ function dossierStep(d: any, me: any): Step {
 
 // Paiement : un seul geste, par le recouvrement ou le responsable communication
 const CASHIERS = ['admin', 'recouvrement', 'responsable_communication', 'responsable_commercial'];
-const EDITORS = ['admin', 'responsable_communication', 'responsable_commercial'];
+const EDITORS = ['admin', 'responsable_communication', 'responsable_commercial', 'responsable_technique'];
 const PLANS: [string, string, string][] = [
   ['complet', 'Paiement complet', 'tout le contrat est payé maintenant'],
   ['mensuel', 'Paiement mensuel', 'une mensualité maintenant, les suivantes chaque mois'],
@@ -420,7 +420,7 @@ function DossierModal({ id, onClose, onDone }: { id: number; onClose: () => void
   // La carte de paiement s'affiche dès « Signé », même sans formule (elle dit alors quoi faire)
   const canPay = CASHIERS.includes(me.role) && d.status === 'signe';
   const canEdit = EDITORS.includes(me.role);
-  const canTask = ['admin', 'responsable_communication'].includes(me.role);
+  const canTask = ['admin', 'responsable_communication', 'responsable_technique'].includes(me.role);
   // Accès client : créé à la signature ; les responsables, le recouvrement, le commercial signataire et le CC peuvent le renvoyer
   const canAccess = [...EDITORS, ...CASHIERS].includes(me.role) || d.signed_by === me.id || d.cc_id === me.id;
   const removeDossier = () => {

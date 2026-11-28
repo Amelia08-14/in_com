@@ -11,7 +11,7 @@ export default function Clients() {
   const me = useMe();
   const run = useAction();
   const { data: rows, reload } = useData<any[]>('/tasks/quotas');
-  const canAssign = ['responsable_communication', 'admin'].includes(me.role);
+  const canAssign = ['responsable_technique', 'responsable_communication', 'admin'].includes(me.role);
   const [docs, setDocs] = useState<any>(null);
   // Rôles lisibles dans la colonne Équipe (« graphiste » → « Graphiste »)
   const team = (t: string) => t.replace(/\(([a-z_]+)\)/g, (_, r) => `(${ROLE_LABELS[r] || r})`);

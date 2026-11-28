@@ -9,7 +9,7 @@ const { COMMERCIAL, PRODUCTION } = require('../auth');
 const { wrap, ymd, HttpError } = require('../util');
 const { BILLING_COLS, billing } = require('../billing');
 
-const MANAGERS = ['admin', 'responsable_communication', 'responsable_commercial'];
+const MANAGERS = ['admin', 'responsable_communication', 'responsable_commercial', 'responsable_technique'];
 const OPEN = ['a_faire', 'en_cours', 'modification_demandee'];
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 

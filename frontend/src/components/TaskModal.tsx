@@ -10,7 +10,7 @@ import ClientFiles from '@/components/ClientFiles';
 
 const ACTION_LABEL: Record<string, string> = {
   generation: 'Tâche générée par le CRM', ouverture: 'Ouverte', creation: 'Conception ajoutée', modification: 'Modification terminée',
-  validation_technique: 'Validée en interne', refus_technique: 'Refusée en validation interne', refus_cc: 'Modification demandée par le CC',
+  validation_technique: 'Validée en interne', refus_technique: 'Refusée par le responsable technique', refus_cc: 'Modification demandée par le CC',
   refus_client: 'Modification demandée par le client', refus_cm: 'Modification demandée par le community manager', validation_client: 'Validée', publication: 'Publiée', reattribution: 'Réattribuée', creation_manuelle: 'Créée',
 };
 
@@ -20,14 +20,14 @@ function taskStep(t: any, me: any): Step {
   const by = t.assigned_name || 'le créateur';
   switch (t.status) {
     case 'a_faire': case 'en_cours':
-      return mine ? { title: 'Réaliser et envoyer', you: 'Réalisez le contenu, puis collez le lien du fichier et cliquez « Ajouter ».', then: 'le responsable communication valide en interne ou demande une modification.' }
+      return mine ? { title: 'Réaliser et envoyer', you: 'Réalisez le contenu, puis collez le lien du fichier et cliquez « Ajouter ».', then: 'le responsable technique valide ou demande une modification.' }
         : { tone: 'wait', title: 'En réalisation', you: `${by} réalise ce contenu.` };
     case 'modification_demandee':
       return mine ? { title: 'Corriger', you: `Corrigez selon la note${t.last_note ? ` : « ${t.last_note} »` : ''}, puis déposez la nouvelle version.`, then: 'elle repart en validation technique.' }
         : { tone: 'wait', title: 'Modification en cours', you: `${by} corrige le contenu.` };
     case 'validation_technique':
-      return ['responsable_communication', 'admin'].includes(me.role) && !mine ? { title: 'Valider en interne', you: 'Ouvrez la version, puis validez ou demandez une modification avec une note précise.', then: 'validé, le contenu part chez le client ; refusé, il revient au créateur.' }
-        : { tone: 'wait', title: 'En validation interne', you: 'Le responsable communication vérifie le contenu.' };
+      return me.role === 'responsable_technique' && !mine ? { title: 'Valider en interne', you: 'Ouvrez la version, puis validez ou demandez une modification avec une note précise.', then: 'validé, le contenu part chez le client ; refusé, il revient au créateur.' }
+        : { tone: 'wait', title: 'En validation technique', you: 'Le responsable technique vérifie le contenu.' };
     case 'validation_client':
       return ['client', 'charge_clientele', 'community_manager'].includes(me.role) ? { title: me.role === 'client' ? 'Votre avis' : 'Valider le travail', you: me.role === 'client' ? 'Ouvrez la version, puis validez ou demandez une modification.' : 'Ouvrez la version (montrez-la au client si besoin), puis validez ou demandez une modification avec une note.', then: 'validé, le contenu part en publication ; sinon, il revient au créateur avec la note.' }
         : { tone: 'wait', title: 'Chez le client', you: 'Le client (ou son chargé de clientèle) valide ou demande une modification.' };
@@ -42,8 +42,8 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
   const me = useMe();
   const run = useAction();
   const { data: t, reload, error } = useData<any>(`/tasks/${id}`);
-  // Le responsable communication (et la direction) valide en interne et réattribue
-  const isResp = ['responsable_communication', 'admin'].includes(me.role);
+  // Le responsable technique valide en interne et réattribue
+  const isResp = me.role === 'responsable_technique';
   const [file, setFile] = useState('');
   const [note, setNote] = useState('');
   const [to, setTo] = useState('');
@@ -93,7 +93,7 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
 
       {isResp && !mine && t.status === 'validation_technique' && (
         <div className="card">
-          <h2>Validation interne</h2>
+          <h2>Validation technique</h2>
           <label className="field"><span>Note (obligatoire en cas de refus)</span><textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} /></label>
           <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
             <button className="btn btn-ok" onClick={() => act('tech-review', { decision: 'valider', note }, 'Envoyée en validation client')}>Valider</button>

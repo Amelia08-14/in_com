@@ -24,7 +24,7 @@ Node.js 26, MySQL 8.4 LTS et PHP 8.4 (pour Adminer). Sous Windows, WAMP fournit 
 ./scripts/stop-mysql.sh
 ```
 
-Comptes de démo : `<role>@incom.dz` / `incom2026` (boutons sur la page de connexion), par ex. `ceo@`, `sedentaire@`, `terrain@`, `resp.com@`, `cc@`, `gd@`, `cm@`, `client@`.
+Comptes de démo : `<role>@incom.dz` / `incom2026` (boutons sur la page de connexion), par ex. `ceo@`, `sedentaire@`, `terrain@`, `resp.com@`, `resp.tech@`, `cc@`, `gd@`, `cm@`, `client@`.
 
 ## Rôles et modules
 
@@ -33,7 +33,8 @@ Comptes de démo : `<role>@incom.dz` / `incom2026` (boutons sur la page de conne
 | Commercial sédentaire | Univers (tous secteurs), Reporting (appels), Deals, Calendrier, SAV, Commandes client |
 | Commercial terrain | Univers (ses secteurs), Reporting (visites), Deals attribués, Calendrier |
 | Responsable commercial | Tout le commercial + attribution des deals terrain, demandes du site |
-| Responsable communication | Dossiers (paiement → CC → répartition), quotas, tâches, validation interne des conceptions, réattribution, attribution clients ↔ GD, statistiques équipe (reprend l'ancien profil Responsable technique, supprimé) |
+| Responsable communication | Dossiers (paiement → CC → répartition), quotas, tâches, validation, équipe GD |
+| Responsable technique | Validation technique, réattribution, attribution clients ↔ GD, statistiques équipe |
 | Chargé de clientèle | Ses dossiers, présentation au client, validation / modification |
 | Graphiste (et production) | Tâches du jour (création / modification), clients, suivi validation, reporting auto |
 | Community manager | Contenus validés à publier |
@@ -72,7 +73,6 @@ Règles automatiques implémentées (d'après les workflows) : passage en Qualif
 - **Échéancier** : une facture par mois, à la même date que le premier paiement, créée automatiquement chaque jour où une échéance arrive. Le retard se calcule à partir des encaissements réels (les paiements soldent les échéances dans l'ordre) : un client à jour n'est jamais signalé en retard.
 - **Agenda & bilan** (`/dashboard/planning`) : tâches, rendez-vous et échéances au même endroit, prévu / réalisé / en retard, par période et par personne, imprimable.
 - **Tableau de bord** : tâches du jour et factures générées par le serveur chaque jour (plus besoin d'ouvrir « Mes tâches »), validations comptées à leur vraie date, fuseau horaire de l'Algérie partout, actualisation automatique chaque minute, version mobile avec menu latéral (profil, changement de rôle, déconnexion).
-- **Responsable technique** : profil supprimé, ses missions passent au Responsable communication (comptes existants convertis par la migration).
 
 ## Points à valider
 

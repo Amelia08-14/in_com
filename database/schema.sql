@@ -23,6 +23,7 @@ CREATE TABLE users (
     'commercial_sedentaire',
     'commercial_terrain',
     'responsable_communication',
+    'responsable_technique',
     'charge_clientele',
     'graphiste',
     'community_manager',

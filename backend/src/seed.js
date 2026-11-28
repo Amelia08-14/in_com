@@ -18,6 +18,7 @@ const USERS = [
   ['Karim Terrain', 'terrain@incom.dz', 'commercial_terrain'],
   ['Amine Terrain', 'terrain2@incom.dz', 'commercial_terrain'],
   ['Lina Resp. Communication', 'resp.com@incom.dz', 'responsable_communication'],
+  ['Walid Resp. Technique', 'resp.tech@incom.dz', 'responsable_technique'],
   ['Sara Chargée de clientèle', 'cc@incom.dz', 'charge_clientele'],
   ['Mehdi Chargé de clientèle', 'cc2@incom.dz', 'charge_clientele'],
   ['Rania Graphiste', 'gd@incom.dz', 'graphiste'],

@@ -509,8 +509,7 @@ router.get('/dashboard', wrap(async (req, res) => {
       firstTime: await firstTimeRate(),
     });
   }
-  // Responsable communication (il reprend aussi les missions de l'ancien responsable technique) :
-  // paiements, production, validation interne et charge de l'équipe
+  // Responsable communication : paiements, production, validation et charge de l'équipe
   if (u.role === 'responsable_communication') {
     const pipe = await q('SELECT status, COUNT(*) n FROM dossiers GROUP BY status');
     const by = Object.fromEntries(pipe.map((r) => [r.status, Number(r.n)]));
@@ -559,6 +558,13 @@ router.get('/dashboard', wrap(async (req, res) => {
     add('En attente client > 48h', await count("SELECT COUNT(*) n FROM tasks t WHERE t.status='validation_client' AND t.updated_at < NOW()-INTERVAL 48 HOUR AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=t.prospect_id AND ca.user_id=?)", [id]), 'relancer par un 2e canal', 'warn');
     add('Modifications en cours', await count("SELECT COUNT(*) n FROM tasks t WHERE t.status='modification_demandee' AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=t.prospect_id AND ca.user_id=?)", [id]));
     return send({ kpis });
+  }
+  if (u.role === 'responsable_technique') {
+    add('À valider (technique)', await count("SELECT COUNT(*) n FROM tasks WHERE status='validation_technique'"), 'avant le client', 'accent', '/dashboard/validation');
+    add('Tâches en retard', await count(`SELECT COUNT(*) n FROM tasks t WHERE ${LATE_TASKS}`), 'échéance dépassée, pas encore rendues', 'warn', '/dashboard/planning');
+    add('Validées ce mois', await count(VALIDATED(THIS_MONTH)), 'par le client ou pour lui', null, '/dashboard/planning');
+    add('Validation du 1er coup', await firstTimeRate());
+    return send({ kpis, production: await productionLoad(30) });
   }
   if (u.role === 'community_manager') {
     add('Contenus à publier', await count("SELECT COUNT(*) n FROM tasks t WHERE t.status='validee' AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=t.prospect_id AND ca.user_id=?)", [id]), null, 'accent');

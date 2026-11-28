@@ -22,9 +22,9 @@ async function getDossier(id) {
 }
 
 // Le recouvrement voit tous les dossiers : c'est lui qui encaisse et confirme les paiements
-const FULL_ACCESS = ['admin', 'responsable_communication', 'responsable_commercial', 'recouvrement'];
+const FULL_ACCESS = ['admin', 'responsable_communication', 'responsable_commercial', 'responsable_technique', 'recouvrement'];
 // Qui corrige un dossier (formule, paiement, étape) et qui enregistre les encaissements
-const EDITORS = ['responsable_communication', 'responsable_commercial'];
+const EDITORS = ['responsable_communication', 'responsable_commercial', 'responsable_technique'];
 const CASHIERS = ['recouvrement', 'responsable_communication', 'responsable_commercial'];
 // Montant du contrat : mensualité × engagement + services ponctuels ; encaissé : somme des encaissements
 const MONEY = `

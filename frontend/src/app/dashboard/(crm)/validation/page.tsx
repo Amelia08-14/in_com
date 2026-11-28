@@ -8,6 +8,7 @@ import { useMe } from '@/lib/me';
 import { TASK_STATUS } from '@/lib/labels';
 
 const COLUMNS: Record<string, string[]> = {
+  responsable_technique: ['validation_technique', 'validation_client', 'modification_demandee', 'validee'],
   responsable_communication: ['validation_technique', 'validation_client', 'modification_demandee', 'validee'],
   admin: ['validation_technique', 'validation_client', 'modification_demandee', 'validee'],
   charge_clientele: ['validation_client', 'validee'],
@@ -17,7 +18,7 @@ const COLUMNS: Record<string, string[]> = {
 };
 
 const SUB: Record<string, string> = {
-  responsable_communication: 'Validez en interne chaque conception avant le client, puis suivez la validation client. On ne valide jamais sa propre conception.',
+  responsable_technique: 'Validez en interne chaque conception. On ne valide jamais sa propre conception.',
   charge_clientele: 'Présentez les conceptions validées en interne, validez ou demandez une modification avec une note.',
   client: 'Validez vos contenus ou demandez une modification. Votre chargé de clientèle reste votre interlocuteur.',
   community_manager: 'Validez le travail des graphistes (à la place du chargé de clientèle), puis publiez les contenus validés.',
@@ -29,7 +30,7 @@ const SUB: Record<string, string> = {
 type Move = { path: string; body: (note: string) => any; ok: string; note?: boolean };
 const REVIEWERS = ['charge_clientele', 'community_manager', 'client', 'admin'];
 function moveFor(from: string, to: string, role: string, mine: boolean): Move | null {
-  if (from === 'validation_technique' && ['responsable_communication', 'admin'].includes(role) && !mine) {
+  if (from === 'validation_technique' && ['responsable_technique', 'admin'].includes(role) && !mine) {
     if (to === 'validation_client') return { path: 'tech-review', body: () => ({ decision: 'valider' }), ok: 'Validée en interne : envoyée en validation client' };
     if (to === 'modification_demandee') return { path: 'tech-review', body: (note) => ({ decision: 'refuser', note }), ok: 'Renvoyée au créateur', note: true };
   }
@@ -52,7 +53,7 @@ export default function Validation() {
   const base = COLUMNS[me.role] || COLUMNS.admin;
   // Les colonnes d'arrivée possibles sont affichées même vides, pour pouvoir y déposer une carte
   const cols = [...base, ...(['community_manager', 'admin'].includes(me.role) && !base.includes('publiee') ? ['publiee'] : []),
-    ...(REVIEWERS.includes(me.role) || me.role === 'responsable_communication') && !base.includes('modification_demandee') && me.role !== 'client' ? ['modification_demandee'] : []];
+    ...(REVIEWERS.includes(me.role) || me.role === 'responsable_technique') && !base.includes('modification_demandee') && me.role !== 'client' ? ['modification_demandee'] : []];
   const canDrop = (to: string) => !!drag && drag.status !== to && !!moveFor(drag.status, to, me.role, drag.assigned_to === me.id);
   async function drop(to: string) {
     const t = drag;
@@ -70,7 +71,7 @@ export default function Validation() {
 
   return (
     <>
-      <PageHead title={title} sub={`${SUB[me.role] || 'Circuit : validation interne (responsable communication) → chargé de clientèle ou client → publication.'} Glissez une carte vers la colonne suivante quand c’est bon, ou cliquez-la pour l’ouvrir.`} />
+      <PageHead title={title} sub={`${SUB[me.role] || 'Circuit : responsable technique → chargé de clientèle ou client → publication.'} Glissez une carte vers la colonne suivante quand c’est bon, ou cliquez-la pour l’ouvrir.`} />
       {rows && rows.length === 0 ? <Empty>Aucun contenu en circuit de validation.</Empty> : (
         <div className="board">
           {cols.map((c) => {

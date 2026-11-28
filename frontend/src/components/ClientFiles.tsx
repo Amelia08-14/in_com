@@ -34,7 +34,7 @@ export default function ClientFiles({ prospectId, dossierId, title = 'Documents 
   const [category, setCategory] = useState(isClient ? 'logo' : 'charte');
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const manager = ['admin', 'responsable_communication', 'responsable_commercial'].includes(me.role);
+  const manager = ['admin', 'responsable_communication', 'responsable_commercial', 'responsable_technique'].includes(me.role);
 
   const send = async (list: FileList | null) => {
     if (!list?.length) return;
