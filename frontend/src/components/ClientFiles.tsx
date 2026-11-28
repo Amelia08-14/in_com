@@ -2,7 +2,8 @@
 // Documents du client, déposés dans le CRM (plus de lien Drive) : contrat, charte graphique, logos, photos.
 // Le client les dépose depuis son espace ; toute l'équipe qui suit le client peut en ajouter et les ouvrir.
 import { useRef, useState } from 'react';
-import { useData, useToast } from '@/components/ui';
+import { Badge, useData, useToast } from '@/components/ui';
+import { TASK_STATUS } from '@/lib/labels';
 import { api, fmtDate, fmtSize, openFile, uploadFile, type FileRow } from '@/lib/api';
 import { useMe } from '@/lib/me';
 
@@ -31,6 +32,10 @@ export default function ClientFiles({ prospectId, dossierId, title = 'Documents 
   const isClient = me.role === 'client';
   const path = isClient ? '/files' : prospectId ? `/files?prospect_id=${prospectId}` : null;
   const { data: files, reload } = useData<FileRow[]>(path, [prospectId]);
+  // Fichiers d'avant : liens (signature, Drive, reporting) et conceptions déjà envoyées au client
+  const { data: history } = useData<{ links: any[]; deliverables: any[] }>(isClient ? '/files/history' : prospectId ? `/files/history?prospect_id=${prospectId}` : null, [prospectId]);
+  const [allSent, setAllSent] = useState(false);
+  const sent = history?.deliverables || [];
   const [category, setCategory] = useState(isClient ? 'logo' : 'charte');
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -73,13 +78,42 @@ export default function ClientFiles({ prospectId, dossierId, title = 'Documents 
         )}
       </div>
       {!path ? <p className="muted-line">Les documents s’ajoutent une fois la fiche du client créée.</p> : !files ? <p className="muted-line">Chargement…</p> : files.length === 0 ? (
-        <p className="muted-line">{isClient ? 'Aucun document pour l’instant. Ajoutez vos logos, votre charte graphique et vos photos : votre équipe les retrouve aussitôt.' : 'Aucun document pour l’instant. Le client peut aussi les déposer depuis son espace.'}</p>
+        <p className="muted-line">{isClient ? 'Aucun document déposé pour l’instant. Ajoutez vos logos, votre charte graphique et vos photos : votre équipe les retrouve aussitôt.' : 'Aucun document déposé ici pour l’instant. Le client peut aussi les déposer depuis son espace.'}</p>
       ) : groups.map(([k, list]) => (
         <div key={k} className="files-group">
           <small>{LABEL[k]}</small>
           <ul>{list.map((f) => <FileItem key={f.id} f={f} canDelete={f.uploaded_by === me.id || manager} onDelete={() => remove(f)} />)}</ul>
         </div>
       ))}
+      {sent.length > 0 && (
+        <div className="files-group">
+          <small>{isClient ? 'Contenus qui vous ont été présentés' : 'Conceptions envoyées'} ({sent.length})</small>
+          <ul>{(allSent ? sent : sent.slice(0, 6)).map((d: any) => (
+            <li key={d.task_id} className="file-item">
+              <a className="file-open" href={d.file_url} target="_blank" rel="noreferrer">
+                <span className="file-ico" aria-hidden="true">V{d.version}</span>
+                <span className="file-name"><b>{d.theme || d.type}</b><small>{fmtDate(d.created_at)}{d.author ? ` · ${d.author}` : ''}</small></span>
+              </a>
+              <Badge map={TASK_STATUS} value={d.status} />
+            </li>
+          ))}</ul>
+          {sent.length > 6 && <button type="button" className="link-btn" style={{ fontSize: 13 }} onClick={() => setAllSent(!allSent)}>{allSent ? 'Voir moins' : `Voir les ${sent.length}`}</button>}
+        </div>
+      )}
+      {(history?.links?.length || 0) > 0 && (
+        <div className="files-group">
+          <small>Liens d’avant le CRM</small>
+          <ul>{history!.links.map((l: any) => (
+            <li key={l.url} className="file-item">
+              <a className="file-open" href={l.url} target="_blank" rel="noreferrer">
+                <span className="file-ico" aria-hidden="true">LIEN</span>
+                <span className="file-name"><b>{l.label}</b><small>{l.url.replace(/^https?:\/\//, '').slice(0, 60)}{l.date ? ` · ${fmtDate(l.date)}` : ''}{l.who ? ` · ${l.who}` : ''}</small></span>
+              </a>
+            </li>
+          ))}</ul>
+          <p className="muted-line" style={{ fontSize: 12.5 }}>Liens externes (Drive, WeTransfer…) : ils peuvent demander un accès. Pour les garder sans souci, téléchargez-les puis ajoutez-les ici.</p>
+        </div>
+      )}
     </div>
   );
 }

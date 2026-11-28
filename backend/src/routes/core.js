@@ -4,7 +4,7 @@ const bcrypt = require('bcryptjs');
 const { q, one } = require('../db');
 const { sign, auth, allow, rolesOf, ROLES } = require('../auth');
 const { notify, wrap, HttpError, limit, ymd } = require('../util');
-const { newLead } = require('../flow');
+const { newLead, ensureClientAccount } = require('../flow');
 const { ACTIVITIES } = require('../catalog');
 const { lateSummary, billingFor } = require('../billing');
 const { daily } = require('../jobs');
@@ -359,6 +359,49 @@ router.get('/offers', wrap(async (req, res) => res.json(await q('SELECT * FROM o
 
 router.get('/clients', wrap(async (req, res) => {
   res.json(await q("SELECT p.id, p.name, o.name AS offer FROM prospects p LEFT JOIN offers o ON o.id=p.offer_id WHERE p.label='client' ORDER BY p.name"));
+}));
+
+// ───────── Accès des clients déjà signés (avant la création automatique à la signature) ─────────
+// E-mail du client : celui de sa fiche, sinon celui de son dernier panier ou de sa dernière demande
+const CLIENT_EMAIL = `COALESCE(NULLIF(p.email, ''),
+  (SELECT c.email FROM carts c WHERE c.prospect_id=p.id AND c.email IS NOT NULL AND c.email<>'' ORDER BY c.id DESC LIMIT 1),
+  (SELECT r.email FROM contact_requests r WHERE r.prospect_id=p.id AND r.email IS NOT NULL AND r.email<>'' ORDER BY r.id DESC LIMIT 1))`;
+const ACCESS_ROLES = ['responsable_communication', 'responsable_commercial'];
+
+router.get('/clients/accounts', allow(...ACCESS_ROLES), wrap(async (req, res) => {
+  const rows = await q(
+    `SELECT p.id, p.name, p.phone, ${CLIENT_EMAIL} AS email, p.client_user_id,
+       (SELECT MAX(d.id) FROM dossiers d WHERE d.prospect_id=p.id) AS dossier_id
+     FROM prospects p WHERE p.label='client' ORDER BY p.name`);
+  const valid = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(e || '').trim());
+  res.json({
+    total: rows.length,
+    with_account: rows.filter((r) => r.client_user_id).length,
+    ready: rows.filter((r) => !r.client_user_id && valid(r.email)).map(({ id, name, email, phone }) => ({ id, name, email, phone })),
+    no_email: rows.filter((r) => !r.client_user_id && !valid(r.email)).map(({ id, name, phone, dossier_id }) => ({ id, name, phone, dossier_id })),
+  });
+}));
+
+// Création des accès : tous les clients prêts d'un coup, ou un client avec l'e-mail saisi ({ items: [{ id, email }] }).
+// Chaque client reçoit un mot de passe temporaire (e-mail si le SMTP est configuré) à changer à la première connexion.
+router.post('/clients/accounts', allow(...ACCESS_ROLES), wrap(async (req, res) => {
+  let items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 500) : null;
+  if (!items) {
+    items = (await q(`SELECT p.id, ${CLIENT_EMAIL} AS email FROM prospects p WHERE p.label='client' AND p.client_user_id IS NULL`))
+      .filter((r) => r.email).map((r) => ({ id: r.id, email: r.email }));
+  }
+  const out = [];
+  for (const it of items) {
+    const p = await one('SELECT id, name, phone FROM prospects WHERE id=? AND label=\'client\'', [it.id]);
+    if (!p) continue;
+    try {
+      const r = await ensureClientAccount(p.id, { email: it.email || null });
+      out.push({ id: p.id, name: p.name, phone: p.phone, ...r });
+    } catch (e) {
+      out.push({ id: p.id, name: p.name, status: 'error', error: e.message });
+    }
+  }
+  res.json(out);
 }));
 
 router.get('/notifications', wrap(async (req, res) => {

@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Modal, PageHead, Progress, useAction, useData, Empty } from '@/components/ui';
 import ClientFiles from '@/components/ClientFiles';
+import ClientAccounts from '@/components/ClientAccounts';
 import { ROLE_LABELS } from '@/lib/labels';
 import { api } from '@/lib/api';
 import { useMe } from '@/lib/me';
@@ -13,6 +14,8 @@ export default function Clients() {
   const { data: rows, reload } = useData<any[]>('/tasks/quotas');
   const canAssign = ['responsable_technique', 'responsable_communication', 'admin'].includes(me.role);
   const [docs, setDocs] = useState<any>(null);
+  const [accounts, setAccounts] = useState(false);
+  const canAccess = ['admin', 'responsable_communication', 'responsable_commercial'].includes(me.role);
   // Rôles lisibles dans la colonne Équipe (« graphiste » → « Graphiste »)
   const team = (t: string) => t.replace(/\(([a-z_]+)\)/g, (_, r) => `(${ROLE_LABELS[r] || r})`);
   const { data: gds } = useData<any[]>(canAssign ? '/users?role=graphiste' : null);
@@ -22,6 +25,7 @@ export default function Clients() {
       <PageHead
         title={canAssign ? 'Clients & quotas' : 'Mes clients'}
         sub="Offre souscrite, quota mensuel de conceptions et de stories, réalisé et restant ce mois-ci."
+        actions={canAccess ? <button className="btn btn-dark" onClick={() => setAccounts(true)}>Accès des clients à leur espace</button> : undefined}
       />
       {rows?.length === 0 ? <Empty>Aucun client attribué.</Empty> : (
         <div className="table-wrap">
@@ -51,6 +55,7 @@ export default function Clients() {
           </table>
         </div>
       )}
+      {accounts && <ClientAccounts onClose={() => setAccounts(false)} />}
       {docs && (
         <Modal title={`Documents · ${docs.name}`} onClose={() => { setDocs(null); reload(); }} wide>
           <ClientFiles prospectId={docs.id} title="Charte, logos et documents" hint="Déposés dans le CRM par l’équipe ou par le client depuis son espace : ils s’ouvrent directement, sans demande d’accès." />

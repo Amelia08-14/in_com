@@ -75,6 +75,41 @@ router.get('/', wrap(async (req, res) => {
      FROM client_files f LEFT JOIN users u ON u.id=f.uploaded_by WHERE f.prospect_id=? ORDER BY FIELD(f.category,'contrat','charte','logo','photo','document'), f.created_at DESC`, [prospectId]));
 }));
 
+// Fichiers d'avant les documents du CRM : liens donnés à la signature ou au reporting, dossier Drive partagé,
+// et conceptions envoyées au client (dernière version de chaque tâche). Rien n'est perdu au passage au nouvel espace.
+router.get('/history', wrap(async (req, res) => {
+  let prospectId = Number(req.query.prospect_id) || null;
+  const isClient = req.user.role === 'client';
+  if (!prospectId && isClient) prospectId = (await one('SELECT id FROM prospects WHERE client_user_id=? ORDER BY id LIMIT 1', [req.user.id]))?.id;
+  if (!prospectId) return res.json({ links: [], deliverables: [] });
+  if (!(await canAccess(req.user, prospectId))) throw new HttpError(403, 'Vous ne suivez pas ce client');
+  const p = await one('SELECT documents_url, drive_url, updated_at FROM prospects WHERE id=?', [prospectId]);
+  const links = [];
+  const seen = new Set();
+  const add = (url, label, date = null, who = null) => {
+    const u = String(url || '').trim();
+    if (!/^https?:\/\//i.test(u) || seen.has(u)) return;
+    seen.add(u);
+    links.push({ url: u, label, date, who });
+  };
+  if (!isClient) add(p?.documents_url, 'Documents donnés à la signature');
+  add(p?.drive_url, 'Dossier Drive partagé avec le client');
+  if (!isClient) {
+    const reps = await q(
+      `SELECT r.documents_url, r.created_at, u.name FROM reports r LEFT JOIN users u ON u.id=r.user_id
+       WHERE r.prospect_id=? AND r.documents_url IS NOT NULL AND r.documents_url<>'' ORDER BY r.created_at DESC LIMIT 50`, [prospectId]);
+    for (const r of reps) add(r.documents_url, 'Lien joint au reporting', r.created_at, r.name);
+  }
+  // Conceptions envoyées : la dernière version de chaque tâche ; le client ne voit que ce qui lui a été présenté
+  const deliverables = await q(
+    `SELECT t.id AS task_id, t.theme, t.type, t.status, v.version, v.file_url, v.created_at, u.name AS author
+     FROM tasks t JOIN task_versions v ON v.task_id=t.id AND v.version=(SELECT MAX(x.version) FROM task_versions x WHERE x.task_id=t.id)
+     LEFT JOIN users u ON u.id=v.created_by
+     WHERE t.prospect_id=? ${isClient ? "AND t.status IN ('validation_client','validee','publiee')" : ''}
+     ORDER BY v.created_at DESC LIMIT 200`, [prospectId]);
+  res.json({ links, deliverables });
+}));
+
 router.get('/:id/download', wrap(async (req, res) => {
   const f = await one('SELECT * FROM client_files WHERE id=?', [req.params.id]);
   if (!f) throw new HttpError(404, 'Document introuvable');
