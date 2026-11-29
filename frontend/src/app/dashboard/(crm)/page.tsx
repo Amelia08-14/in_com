@@ -25,8 +25,12 @@ const QUICK: Record<string, [string, string][]> = {
 export default function Dashboard() {
   const me = useMe();
   const [period, setPeriod] = useState(30);
-  const isAdmin = me.role === 'admin';
-  const { data, reload } = useData<any>(isAdmin ? `/dashboard?period=${period}` : '/dashboard', [period]);
+  // Période libre (du … au …) ; null = 7, 30 ou 90 derniers jours
+  const [range, setRange] = useState<{ from: string; to: string } | null>(null);
+  // La direction et le responsable commercial ont le même tableau de bord complet
+  const isAdmin = ['admin', 'responsable_commercial'].includes(me.role);
+  const path = isAdmin ? (range ? `/dashboard?from=${range.from}&to=${range.to}` : `/dashboard?period=${period}`) : '/dashboard';
+  const { data, reload } = useData<any>(path, [path]);
   // Toujours à jour : rechargé chaque minute et à chaque retour sur l'onglet ou l'application (téléphone)
   useEffect(() => {
     const t = setInterval(() => { if (document.visibilityState === 'visible') reload(); }, 60000);
@@ -35,7 +39,7 @@ export default function Dashboard() {
     window.addEventListener('focus', back);
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', back); window.removeEventListener('focus', back); };
   }, [reload]);
-  if (isAdmin) return <AdminDashboard data={data?.admin ? data : null} period={period} setPeriod={setPeriod} name={me.name} />;
+  if (isAdmin) return <AdminDashboard data={data?.admin ? data : null} period={period} setPeriod={setPeriod} range={range} setRange={setRange} name={me.name} roleLabel={me.role === 'admin' ? 'Direction' : ROLE_LABELS[me.role]} />;
   const quick = QUICK[me.role] || QUICK.graphiste;
   const hour = new Date().getHours();
 

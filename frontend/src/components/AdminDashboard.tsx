@@ -183,7 +183,17 @@ function Customize({ hidden, onChange, onClose }: { hidden: string[]; onChange: 
   );
 }
 
-export default function AdminDashboard({ data, period, setPeriod, name }: { data: any; period: number; setPeriod: (p: number) => void; name: string }) {
+type Range = { from: string; to: string } | null;
+const fmtLong = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+
+export default function AdminDashboard({ data, period, setPeriod, range, setRange, name, roleLabel = 'Direction' }: {
+  data: any; period: number; setPeriod: (p: number) => void; range: Range; setRange: (r: Range) => void; name: string; roleLabel?: string;
+}) {
+  // Période libre : deux dates, appliquées ensemble
+  const [picking, setPicking] = useState(false);
+  const [draft, setDraft] = useState<{ from: string; to: string }>({ from: '', to: '' });
+  const openPicker = () => { setDraft(range || { from: data?.from || '', to: data?.to || '' }); setPicking(!picking); };
+  const applyRange = () => { if (draft.from && draft.to && draft.from <= draft.to) { setRange({ ...draft }); setPicking(false); } };
   const [hidden, setHidden] = useState<string[]>([]);
   const [table, setTable] = useState(false);
   const [blocks, setBlocks] = useState<string[]>([]);
@@ -200,7 +210,7 @@ export default function AdminDashboard({ data, period, setPeriod, name }: { data
   }, []);
   const savePrefs = (patch: any) => api('/me/preferences', { method: 'PUT', body: { dashboard: { hidden: blocks, period, ...patch } } }).catch(() => {});
   const changeBlocks = (h: string[]) => { setBlocks(h); savePrefs({ hidden: h }); };
-  const changePeriod = (p: number) => { setPeriod(p); if (loaded.current) savePrefs({ period: p }); };
+  const changePeriod = (p: number) => { setRange(null); setPicking(false); setPeriod(p); if (loaded.current) savePrefs({ period: p }); };
   const show = (k: string) => !blocks.includes(k);
   const all: Serie[] = useMemo(() => data ? [
     { key: 'reports', label: 'Appels et visites', color: C.blue, data: data.series.reports },
@@ -229,15 +239,18 @@ export default function AdminDashboard({ data, period, setPeriod, name }: { data
     <div className="dash">
       <header className="dash-head">
         <div>
-          <div className="eyebrow">Direction{data.refreshed_at ? ` · à jour à ${new Date(data.refreshed_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : ''}</div>
+          <div className="eyebrow">{roleLabel}{data.refreshed_at ? ` · à jour à ${new Date(data.refreshed_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : ''}</div>
           <h1>{hour < 18 ? 'Bonjour' : 'Bonsoir'}, {name.split(' ')[0]}.</h1>
-          <p>Voici ce qui s’est passé sur les {data.days} derniers jours, comparé aux {data.days} jours précédents.</p>
+          <p>{data.custom
+            ? <>Voici ce qui s’est passé du {fmtLong(data.from)} au {fmtLong(data.to)} ({data.days} jour{data.days > 1 ? 's' : ''}), comparé aux {data.days} jours précédents.</>
+            : <>Voici ce qui s’est passé sur les {data.days} derniers jours, comparé aux {data.days} jours précédents.</>}</p>
         </div>
         <div className="dash-tools">
           <div className="seg-ctl" role="tablist" aria-label="Période">
             {[7, 30, 90].map((p) => (
-              <button key={p} role="tab" aria-selected={period === p} className={period === p ? 'on' : ''} onClick={() => changePeriod(p)}>{p} jours</button>
+              <button key={p} role="tab" aria-selected={!range && period === p} className={!range && period === p ? 'on' : ''} onClick={() => changePeriod(p)}>{p} jours</button>
             ))}
+            <button role="tab" aria-selected={!!range} aria-expanded={picking} className={range ? 'on' : ''} onClick={openPicker}>{range ? 'Dates ✓' : 'Dates…'}</button>
           </div>
           <div className="customize-wrap">
             <button className={`btn-custom ${custom ? 'on' : ''}`} onClick={() => setCustom(!custom)} aria-expanded={custom}>
@@ -248,6 +261,26 @@ export default function AdminDashboard({ data, period, setPeriod, name }: { data
           </div>
         </div>
       </header>
+
+      {picking && (
+        <form className="range-pick" onSubmit={(e) => { e.preventDefault(); applyRange(); }}>
+          <label className="field"><span>Du</span><input className="input" type="date" value={draft.from} max={draft.to || undefined} onChange={(e) => setDraft({ ...draft, from: e.target.value })} required /></label>
+          <label className="field"><span>Au</span><input className="input" type="date" value={draft.to} min={draft.from || undefined} onChange={(e) => setDraft({ ...draft, to: e.target.value })} required /></label>
+          <div className="range-quick">
+            {([['Ce mois', 0], ['Mois dernier', 1]] as [string, number][]).map(([l, back]) => (
+              <button type="button" key={l} className="btn btn-ghost btn-sm" onClick={() => {
+                const t = new Date(); const a = new Date(t.getFullYear(), t.getMonth() - back, 1); const b = back ? new Date(t.getFullYear(), t.getMonth(), 0) : t;
+                const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                setDraft({ from: iso(a), to: iso(b) });
+              }}>{l}</button>
+            ))}
+          </div>
+          <div className="range-actions">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPicking(false)}>Annuler</button>
+            <button className="btn btn-primary btn-sm" disabled={!draft.from || !draft.to || draft.from > draft.to}>Appliquer</button>
+          </div>
+        </form>
+      )}
 
       {show('todo') && todo.length > 0 && (
         <div className="todo-strip" aria-label="À traiter">

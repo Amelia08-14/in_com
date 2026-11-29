@@ -443,13 +443,13 @@ const THIS_MONTH = (col) => `${col} >= DATE_FORMAT(CURDATE(), '%Y-%m-01')`;
 const LATE_TASKS = "t.due_date<CURDATE() AND t.status IN ('a_faire','en_cours','modification_demandee')";
 
 // Charge de chaque collaborateur de la production : à faire aujourd'hui, en retard, en validation, validées sur la période
-async function productionLoad(days = 30) {
+async function productionLoad(days = 30, range = null) {
   return q(
     `SELECT u.id, u.name, u.role,
        SUM(t.due_date=CURDATE() AND t.status IN ('a_faire','en_cours','modification_demandee')) today,
        SUM(${LATE_TASKS}) late,
        SUM(t.status IN ('validation_technique','validation_client')) in_review,
-       SUM(t.status IN ('validee','publiee') AND ${VALIDATED_AT} >= CURDATE() - INTERVAL ${days - 1} DAY) done
+       SUM(t.status IN ('validee','publiee') AND ${range ? range(VALIDATED_AT) : `${VALIDATED_AT} >= CURDATE() - INTERVAL ${days - 1} DAY`}) done
      FROM users u LEFT JOIN tasks t ON t.assigned_to=u.id
      WHERE u.active=1 AND (u.role IN ('graphiste','community_manager','photographe','developpeur','media_buyer')
        OR u.extra_roles REGEXP 'graphiste|community_manager|photographe|developpeur|media_buyer')
@@ -465,12 +465,27 @@ router.get('/dashboard', wrap(async (req, res) => {
   const add = (label, value, hint, tone, link) => kpis.push({ label, value, hint, tone, link });
   const send = (body) => res.json({ ...body, refreshed_at: new Date().toISOString() });
 
-  // Direction : vue d'ensemble de toute l'activité, sur une période (7, 30 ou 90 jours),
-  // comparée à la période précédente, avec les séries quotidiennes pour les graphiques.
-  if (u.role === 'admin') {
-    const days = [7, 30, 90].includes(Number(req.query.period)) ? Number(req.query.period) : 30;
-    const inP = (col) => `${col} >= CURDATE() - INTERVAL ${days - 1} DAY`;
-    const inPrev = (col) => `${col} >= CURDATE() - INTERVAL ${2 * days - 1} DAY AND ${col} < CURDATE() - INTERVAL ${days - 1} DAY`;
+  // Direction et responsable commercial : vue d'ensemble de toute l'activité, sur une période (7, 30 ou 90 jours,
+  // ou du … au … choisis), comparée à la période précédente de même durée, avec les séries quotidiennes.
+  if (u.role === 'admin' || u.role === 'responsable_commercial') {
+    const DAY = /^\d{4}-\d{2}-\d{2}$/;
+    const shift = (day, n) => { const d = new Date(`${day}T12:00:00`); d.setDate(d.getDate() + n); return ymd(d); };
+    let start, end;
+    const custom = DAY.test(req.query.from || '') && DAY.test(req.query.to || '') && req.query.from <= req.query.to;
+    if (custom) {
+      end = req.query.to;
+      // Une période d'un an au plus (la fin choisie est gardée)
+      start = req.query.from < shift(end, -365) ? shift(end, -365) : req.query.from;
+    } else {
+      const n = [7, 30, 90].includes(Number(req.query.period)) ? Number(req.query.period) : 30;
+      end = ymd();
+      start = shift(end, -(n - 1));
+    }
+    const days = Math.round((Date.parse(`${end}T12:00:00`) - Date.parse(`${start}T12:00:00`)) / 864e5) + 1;
+    const prevStart = shift(start, -days);
+    // Dates contrôlées par l'expression régulière ci-dessus : insérées telles quelles dans la requête
+    const inP = (col) => `${col} >= '${start}' AND ${col} < '${shift(end, 1)}'`;
+    const inPrev = (col) => `${col} >= '${prevStart}' AND ${col} < '${start}'`;
     const both = async (table, col = 'created_at', extra = '1=1') => ({
       now: await count(`SELECT COUNT(*) n FROM ${table} WHERE ${extra} AND ${inP(col)}`),
       prev: await count(`SELECT COUNT(*) n FROM ${table} WHERE ${extra} AND ${inPrev(col)}`),
@@ -479,16 +494,9 @@ router.get('/dashboard', wrap(async (req, res) => {
     const daily = async (table, col = 'created_at', extra = '1=1') => {
       const rows = await q(`SELECT DATE_FORMAT(${col}, '%Y-%m-%d') d, COUNT(*) n FROM ${table} WHERE ${extra} AND ${inP(col)} GROUP BY d`);
       const by = Object.fromEntries(rows.map((r) => [r.d, Number(r.n)]));
-      const out = [];
-      for (let i = days - 1; i >= 0; i--) {
-        const d = new Date(); d.setDate(d.getDate() - i);
-        const key = ymd(d);
-        out.push(by[key] || 0);
-      }
-      return out;
+      return labels.map((d) => by[d] || 0);
     };
-    const labels = [];
-    for (let i = days - 1; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); labels.push(ymd(d)); }
+    const labels = Array.from({ length: days }, (_, i) => shift(start, i));
 
     const signed = await both('dossiers');
     const reports = await both('reports');
@@ -536,7 +544,7 @@ router.get('/dashboard', wrap(async (req, res) => {
          (SELECT COUNT(*) FROM deals d WHERE d.assigned_to=u.id AND d.status IN ('attribue','programme','a_relancer')) open_deals
        FROM users u WHERE u.active=1 AND u.role IN ('responsable_commercial','commercial_sedentaire','commercial_terrain')
        ORDER BY signed DESC, activity DESC`);
-    const production = await productionLoad(days);
+    const production = await productionLoad(days, inP);
     const activity = await q(
       `(SELECT h.created_at AS at, 'dossier' AS kind, p.name AS subject, h.status AS detail, u.name AS who
           FROM dossier_history h JOIN dossiers d ON d.id=h.dossier_id JOIN prospects p ON p.id=d.prospect_id LEFT JOIN users u ON u.id=h.user_id)
@@ -546,7 +554,7 @@ router.get('/dashboard', wrap(async (req, res) => {
        UNION ALL (SELECT t.created_at, 'ticket', t.subject, t.department, NULL FROM tickets t)
        ORDER BY at DESC LIMIT 12`);
     return send({
-      admin: true, days, headline, series, todo, pipeline: pipe, funnel, byOffer, leaderboard, production, activity,
+      admin: true, days, from: start, to: end, custom, headline, series, todo, pipeline: pipe, funnel, byOffer, leaderboard, production, activity,
       clients: { active: await count("SELECT COUNT(*) n FROM prospects WHERE label='client'"), mrr, accounts },
       payments: { late_count: billing.late_count, late_amount: billing.late_amount, month_due: billing.month_due, month_paid: billing.month_paid },
       firstTime: await firstTimeRate(),
@@ -567,18 +575,6 @@ router.get('/dashboard', wrap(async (req, res) => {
     add('Revenu récurrent', (await count("SELECT COALESCE(SUM(o.price_month),0) n FROM prospects p JOIN offers o ON o.id=p.offer_id WHERE p.label='client'")).toLocaleString('fr-FR') + ' DA', 'HT / mois');
     add('Validation du 1er coup', await firstTimeRate(), 'sans modification demandée');
     return send({ kpis, pipeline: pipe, production: await productionLoad(30) });
-  }
-  if (u.role === 'responsable_commercial') {
-    add('Deals à attribuer', await count("SELECT COUNT(*) n FROM deals WHERE status='a_attribuer'"), null, 'warn');
-    add('Appels / visites du jour', await count('SELECT COUNT(*) n FROM reports WHERE DATE(created_at)=CURDATE()'));
-    add('Signés ce mois', await count("SELECT COUNT(*) n FROM dossiers WHERE DATE_FORMAT(created_at,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m')"));
-    add('Demandes à rappeler', await count('SELECT COUNT(*) n FROM contact_requests WHERE handled_at IS NULL'), 'site, inscriptions et paniers', 'warn');
-    add('Tickets SAV ouverts', await count("SELECT COUNT(*) n FROM tickets WHERE department='commercial' AND status<>'resolu'"));
-    const team = await q(
-      `SELECT u.name, u.role, SUM(DATE(r.created_at)=CURDATE()) today, COUNT(r.id) month
-       FROM users u LEFT JOIN reports r ON r.user_id=u.id AND r.created_at>=DATE_FORMAT(CURDATE(),'%Y-%m-01')
-       WHERE u.role IN ('commercial_sedentaire','commercial_terrain') GROUP BY u.id ORDER BY month DESC`);
-    return send({ kpis, team });
   }
   if (['commercial_sedentaire', 'commercial_terrain'].includes(u.role)) {
     add(u.role === 'commercial_terrain' ? 'Visites du jour' : 'Appels du jour', await count('SELECT COUNT(*) n FROM reports WHERE user_id=? AND DATE(created_at)=CURDATE()', [id]));
