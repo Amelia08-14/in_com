@@ -33,9 +33,16 @@ export default function ClientFiles({ prospectId, dossierId, title = 'Documents 
   const path = isClient ? '/files' : prospectId ? `/files?prospect_id=${prospectId}` : null;
   const { data: files, reload } = useData<FileRow[]>(path, [prospectId]);
   // Fichiers d'avant : liens (signature, Drive, reporting) et conceptions déjà envoyées au client
-  const { data: history } = useData<{ links: any[]; deliverables: any[] }>(isClient ? '/files/history' : prospectId ? `/files/history?prospect_id=${prospectId}` : null, [prospectId]);
+  const { data: history, reload: reloadHistory } = useData<{ links: any[]; deliverables: any[] }>(isClient ? '/files/history' : prospectId ? `/files/history?prospect_id=${prospectId}` : null, [prospectId]);
   const [allSent, setAllSent] = useState(false);
   const sent = history?.deliverables || [];
+  // Lien saisi par erreur : l'équipe le corrige ou le retire
+  const [linkEdit, setLinkEdit] = useState<{ key: string; url: string } | null>(null);
+  const saveLink = (l: any, url: string) => {
+    if (!url && !confirm('Retirer ce lien ?')) return;
+    api('/files/links', { method: 'PATCH', body: { prospect_id: prospectId, kind: l.kind, report_id: l.report_id, url } })
+      .then(() => { toast(url ? 'Lien corrigé' : 'Lien retiré'); setLinkEdit(null); reloadHistory(); }).catch((e) => toast(e.message, true));
+  };
   const [category, setCategory] = useState(isClient ? 'logo' : 'charte');
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -103,14 +110,25 @@ export default function ClientFiles({ prospectId, dossierId, title = 'Documents 
       {(history?.links?.length || 0) > 0 && (
         <div className="files-group">
           <small>Liens d’avant le CRM</small>
-          <ul>{history!.links.map((l: any) => (
-            <li key={l.url} className="file-item">
-              <a className="file-open" href={l.url} target="_blank" rel="noreferrer">
-                <span className="file-ico" aria-hidden="true">LIEN</span>
-                <span className="file-name"><b>{l.label}</b><small>{l.url.replace(/^https?:\/\//, '').slice(0, 60)}{l.date ? ` · ${fmtDate(l.date)}` : ''}{l.who ? ` · ${l.who}` : ''}</small></span>
-              </a>
-            </li>
-          ))}</ul>
+          <ul>{history!.links.map((l: any) => {
+            const key = `${l.kind}-${l.report_id || ''}`;
+            return linkEdit?.key === key ? (
+              <li key={l.url} className="files-add">
+                <input className="input" value={linkEdit.url} onChange={(e) => setLinkEdit({ key, url: e.target.value })} autoFocus placeholder="https://drive.google.com/…" />
+                <button type="button" className="btn btn-primary btn-xs" disabled={!linkEdit.url.trim()} onClick={() => saveLink(l, linkEdit.url.trim())}>Enregistrer</button>
+                <button type="button" className="btn btn-ghost btn-xs danger-text" onClick={() => saveLink(l, '')}>Retirer</button>
+                <button type="button" className="btn btn-ghost btn-xs" onClick={() => setLinkEdit(null)}>Annuler</button>
+              </li>
+            ) : (
+              <li key={l.url} className="file-item">
+                <a className="file-open" href={l.url} target="_blank" rel="noreferrer">
+                  <span className="file-ico" aria-hidden="true">LIEN</span>
+                  <span className="file-name"><b>{l.label}</b><small>{l.url.replace(/^https?:\/\//, '').slice(0, 60)}{l.date ? ` · ${fmtDate(l.date)}` : ''}{l.who ? ` · ${l.who}` : ''}</small></span>
+                </a>
+                {!isClient && l.kind && <button type="button" className="btn btn-ghost btn-xs" onClick={() => setLinkEdit({ key, url: l.url })}>Modifier</button>}
+              </li>
+            );
+          })}</ul>
           <p className="muted-line" style={{ fontSize: 12.5 }}>Liens externes (Drive, WeTransfer…) : ils peuvent demander un accès. Pour les garder sans souci, téléchargez-les puis ajoutez-les ici.</p>
         </div>
       )}

@@ -11,7 +11,7 @@ import ClientFiles from '@/components/ClientFiles';
 const ACTION_LABEL: Record<string, string> = {
   generation: 'Tâche générée par le CRM', ouverture: 'Ouverte', creation: 'Conception ajoutée', modification: 'Modification terminée',
   validation_technique: 'Validée en interne', refus_technique: 'Refusée par le responsable technique', refus_cc: 'Modification demandée par le CC',
-  refus_client: 'Modification demandée par le client', refus_cm: 'Modification demandée par le community manager', validation_client: 'Validée', publication: 'Publiée', reattribution: 'Réattribuée', creation_manuelle: 'Créée',
+  refus_client: 'Modification demandée par le client', refus_cm: 'Modification demandée par le community manager', validation_client: 'Validée', publication: 'Publiée', reattribution: 'Réattribuée', creation_manuelle: 'Créée', lien_corrige: 'Lien corrigé',
 };
 
 // Prochaine étape de la tâche, dite à la personne qui l'ouvre
@@ -47,6 +47,8 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
   const [file, setFile] = useState('');
   const [note, setNote] = useState('');
   const [to, setTo] = useState('');
+  // Correction du lien d'une version (mauvais lien Drive, Canva…)
+  const [fix, setFix] = useState<{ version: number; url: string } | null>(null);
   const { data: gds } = useData<any[]>(isResp ? '/users?role=graphiste' : null);
   const done = () => { reload(); onDone(); };
   const act = (path: string, body: any, msg: string, close = true) => run(() => api(`/tasks/${id}/${path}`, { body }), msg, () => { done(); if (close) onClose(); });
@@ -76,7 +78,20 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
         <dt>Client</dt><dd>{t.client?.name} · formule {t.client?.offer || '—'}</dd>
         <dt>Brief</dt><dd>{t.brief || '—'}</dd>
         {t.last_note && <><dt>Dernière note</dt><dd><div className="notice">{t.last_note}</div></dd></>}
-        {last && <><dt>Version actuelle</dt><dd><a href={last.file_url} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)', fontWeight: 600 }}>V{last.version} — ouvrir</a> <span style={{ color: 'var(--muted)' }}>· {fmtDate(last.created_at, true)}</span></dd></>}
+        {last && <><dt>Version actuelle</dt><dd>
+          {fix?.version === last.version ? (
+            <span className="files-add">
+              <input className="input" value={fix!.url} onChange={(e) => setFix({ version: last.version, url: e.target.value })} autoFocus placeholder="https://" />
+              <button className="btn btn-primary btn-xs" disabled={!fix!.url.trim()} onClick={() => run(() => api(`/tasks/${id}/versions/${last.version}`, { method: 'PATCH', body: { file_url: fix!.url.trim() } }), 'Lien corrigé', () => { setFix(null); done(); })}>Enregistrer</button>
+              <button className="btn btn-ghost btn-xs" onClick={() => setFix(null)}>Annuler</button>
+            </span>
+          ) : <>
+            <a href={last.file_url} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)', fontWeight: 600 }}>V{last.version} — ouvrir</a> <span style={{ color: 'var(--muted)' }}>· {fmtDate(last.created_at, true)}</span>
+            {(mine || last.created_by === me.id || ['admin', 'responsable_technique', 'responsable_communication'].includes(me.role)) && me.role !== 'client' && (
+              <button className="link-btn" style={{ marginLeft: 10, fontSize: 13 }} onClick={() => setFix({ version: last.version, url: last.file_url })}>Corriger le lien</button>
+            )}
+          </>}
+        </dd></>}
       </dl>
       {me.role !== 'client' && t.client?.id && <ClientFiles prospectId={t.client.id} title="Charte, logos et documents du client" compact />}
 

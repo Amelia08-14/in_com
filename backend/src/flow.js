@@ -157,6 +157,21 @@ function tempPassword() {
   return Array.from(b, (x) => ALPHABET[x % ALPHABET.length]).join('');
 }
 
+// E-mail du client corrigé (faute de frappe) : sa fiche et l'identifiant de son espace client changent ensemble
+async function changeClientEmail(prospectId, raw) {
+  const email = String(raw || '').toLowerCase().trim();
+  if (!EMAIL_RE.test(email) || email.length > 160) throw new HttpError(400, 'Adresse e-mail invalide');
+  const p = await one('SELECT id, email, client_user_id FROM prospects WHERE id=?', [prospectId]);
+  if (!p) throw new HttpError(404, 'Fiche introuvable');
+  if (p.client_user_id) {
+    const other = await one('SELECT id, role FROM users WHERE email=? AND id<>?', [email, p.client_user_id]);
+    if (other) throw new HttpError(409, other.role === 'client' ? 'Cet e-mail est déjà l’identifiant d’un autre client' : 'Cet e-mail appartient à un membre de l’équipe');
+    await q('UPDATE users SET email=? WHERE id=?', [email, p.client_user_id]);
+  }
+  await q('UPDATE prospects SET email=? WHERE id=?', [email, p.id]);
+  return { email, before: p.email, account: !!p.client_user_id };
+}
+
 // reset : nouveau mot de passe temporaire pour un compte existant (client qui l'a perdu ou jamais reçu)
 async function ensureClientAccount(prospectId, { email: given = null, reset = false } = {}) {
   const p = await one('SELECT * FROM prospects WHERE id=?', [prospectId]);
@@ -384,6 +399,6 @@ async function checkDeliveryForProspect(prospectId) {
 }
 
 module.exports = {
-  OPEN_TASKS, SERVICE_TYPES, fmt, nextContractNo, setContractNo, ensureClientAccount, saveCustomOffer, hasCustom, parseItems, saveItems, pickCommercial, newLead, markLeadHandled, cartStep, logDossier,
+  OPEN_TASKS, SERVICE_TYPES, fmt, nextContractNo, setContractNo, ensureClientAccount, changeClientEmail, saveCustomOffer, hasCustom, parseItems, saveItems, pickCommercial, newLead, markLeadHandled, cartStep, logDossier,
   signClient, serviceJob, createServiceTask, reopenDossier, checkDelivery, checkDeliveryForProspect,
 };

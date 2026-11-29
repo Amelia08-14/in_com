@@ -6,7 +6,7 @@ const { q, one } = require('../db');
 const { allow } = require('../auth');
 const { notify, wrap, HttpError } = require('../util');
 const { launchProduction, generateDailyTasks } = require('./tasks');
-const { saveCustomOffer, parseItems, saveItems, createServiceTask, setContractNo, ensureClientAccount } = require('../flow');
+const { saveCustomOffer, parseItems, saveItems, createServiceTask, setContractNo, ensureClientAccount, changeClientEmail } = require('../flow');
 const { BILLING_COLS, billing, billingFor, syncInvoices } = require('../billing');
 
 async function log(dossierId, userId, status, note = null) {
@@ -194,6 +194,17 @@ router.post('/:id/client-access', wrap(async (req, res) => {
     const c = await one('SELECT client_user_id FROM prospects WHERE id=?', [d.prospect_id]);
     if (c?.client_user_id) await notify(c.client_user_id, 'Bienvenue dans votre espace client : suivez vos projets, validez vos contenus et déposez vos documents.', '/espace-client');
   }
+  res.json(r);
+}));
+
+// E-mail du client corrigé : fiche + identifiant de son espace client (le client est prévenu à la nouvelle adresse
+// quand on lui renvoie un accès temporaire)
+router.put('/:id/client-email', wrap(async (req, res) => {
+  const d = await getDossier(req.params.id);
+  const u = req.user;
+  if (!(['admin', ...EDITORS, ...CASHIERS].includes(u.role) || d.signed_by === u.id || d.cc_id === u.id)) throw new HttpError(403, 'Accès refusé');
+  const r = await changeClientEmail(d.prospect_id, req.body?.email);
+  if (r.email !== r.before) await log(d.id, u.id, d.status, `E-mail du client corrigé : ${r.before || '—'} → ${r.email}`);
   res.json(r);
 }));
 

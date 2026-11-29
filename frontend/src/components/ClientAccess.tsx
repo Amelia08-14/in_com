@@ -45,6 +45,18 @@ export default function ClientAccess({ d, canManage, onDone }: { d: any; canMana
   const [email, setEmail] = useState(acc?.email || d.client?.email || d.client?.account_email || '');
   const [result, setResult] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [newEmail, setNewEmail] = useState(acc?.email || '');
+  // E-mail corrigé (faute de frappe) : fiche + identifiant de connexion du client
+  const saveEmail = async () => {
+    setBusy(true);
+    try {
+      const r = await api(`/dossiers/${d.id}/client-email`, { method: 'PUT', body: { email: newEmail } });
+      toast(r.account ? 'E-mail corrigé : c’est maintenant l’identifiant du client. Renvoyez-lui un accès temporaire.' : 'E-mail corrigé');
+      setEditing(false); onDone();
+    } catch (e: any) { toast(e.message, true); }
+    setBusy(false);
+  };
   const run = async (reset: boolean) => {
     if (reset && !confirm('Créer un nouveau mot de passe temporaire ? L’ancien ne fonctionnera plus.')) return;
     setBusy(true);
@@ -60,9 +72,19 @@ export default function ClientAccess({ d, canManage, onDone }: { d: any; canMana
           <p>{acc ? <>Identifiant {acc.email}{acc.last_login_at ? ` · dernière connexion ${fmtDate(acc.last_login_at, true)}` : ''}</> : 'Le client suit ses projets, valide ses contenus, voit ses échéances et dépose ses documents.'}</p>
         </div>
       </div>
-      {canManage && !result && (
+      {canManage && acc && editing && (
+        <div className="files-add">
+          <input className="input" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="nouvel e-mail du client" autoFocus />
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy || !newEmail || newEmail === acc.email} onClick={saveEmail}>Enregistrer</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setEditing(false); setNewEmail(acc.email); }}>Annuler</button>
+        </div>
+      )}
+      {canManage && !result && !editing && (
         acc ? (
-          <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => run(true)}>Générer un nouveau mot de passe temporaire</button>
+          <div className="files-add">
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => run(true)}>Générer un nouveau mot de passe temporaire</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(true)}>Modifier l’e-mail</button>
+          </div>
         ) : (
           <div className="files-add">
             <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="e-mail du client" />

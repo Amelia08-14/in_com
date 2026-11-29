@@ -270,6 +270,21 @@ router.post('/:id/submit', wrap(async (req, res) => {
   res.json({ ok: true, version: v.n });
 }));
 
+// Lien d'une version corrigé (mauvais lien Drive, Canva…) : par son auteur ou un responsable, sans changer le statut
+router.patch('/:id/versions/:version', wrap(async (req, res) => {
+  const t = await getTask(req.params.id);
+  const v = await one('SELECT * FROM task_versions WHERE task_id=? AND version=?', [t.id, req.params.version]);
+  if (!v) throw new HttpError(404, 'Version introuvable');
+  const resp = ['admin', 'responsable_technique', 'responsable_communication'].includes(req.user.role);
+  if (v.created_by !== req.user.id && t.assigned_to !== req.user.id && !resp) throw new HttpError(403, 'Seul l’auteur ou un responsable peut corriger ce lien');
+  let url = String(req.body?.file_url || '').trim().slice(0, 500);
+  if (url && !/^https?:\/\//i.test(url)) url = `https://${url}`;
+  if (!/^https:\/\/[^\s]+\.[^\s]+/.test(url)) throw new HttpError(400, 'Lien invalide');
+  await q('UPDATE task_versions SET file_url=? WHERE id=?', [url, v.id]);
+  await log(t.id, req.user.id, 'lien_corrige', t.status, `Lien de la V${v.version} corrigé`);
+  res.json({ ok: true, file_url: url });
+}));
+
 async function sendToModification(t, userId, note, by) {
   if (!note) throw new HttpError(400, 'Note obligatoire');
   await q("UPDATE tasks SET status='modification_demandee', part='modification', modif_count=modif_count+1, last_note=?, due_date=CURDATE(), completed_at=NULL WHERE id=?", [note, t.id]);

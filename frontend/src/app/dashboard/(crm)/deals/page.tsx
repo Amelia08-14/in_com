@@ -62,29 +62,35 @@ export default function Deals() {
   const [out, setOut] = useState<any>(null);
   useEffect(() => { const s = new URLSearchParams(window.location.search).get('status'); if (s) setTab(s); }, []);
 
+  // Le commercial sédentaire suit aussi les deals terrain des autres, dans leur propre onglet (lecture seule)
+  const follower = me.role === 'commercial_sedentaire';
+  const mine = (d: any) => !follower || d.assigned_to === me.id || d.created_by === me.id;
   const groups: Record<string, (d: any) => boolean> = {
     actifs: (d) => ['a_attribuer', 'attribue', 'programme', 'a_relancer'].includes(d.status),
+    terrain: (d) => d.type === 'terrain' && !mine(d),
     a_attribuer: (d) => d.status === 'a_attribuer',
     attribue: (d) => d.status === 'attribue',
     programme: (d) => d.status === 'programme',
     a_relancer: (d) => d.status === 'a_relancer',
     clos: (d) => ['gagne', 'perdu'].includes(d.status),
   };
-  const list = (rows || []).filter(groups[tab] || groups.actifs);
-  const n = (k: string) => (rows || []).filter(groups[k]).length;
+  const inTab = (k: string) => (d: any) => (k === 'terrain' ? groups.terrain(d) : mine(d) && (groups[k] || groups.actifs)(d));
+  const list = (rows || []).filter(inTab(tab));
+  const n = (k: string) => (rows || []).filter(inTab(k)).length;
 
   return (
     <>
       <PageHead
         title="Deals"
         sub={isManager ? 'Attribuez chaque deal à un commercial ou prenez-le en charge vous-même, puis suivez son issue.'
-          : me.role === 'commercial_terrain' ? 'Les deals que votre responsable vous attribue.' : 'Les deals nés de vos appels, vos deals bureau et ceux à relancer.'}
+          : me.role === 'commercial_terrain' ? 'Les deals que votre responsable vous attribue.' : 'Les deals nés de vos appels, vos deals bureau et ceux à relancer. L’onglet « Deals terrain » montre ceux de l’équipe terrain, pour les suivre.'}
       />
       <Tabs value={tab} onChange={setTab} items={[
         ['actifs', 'En cours', n('actifs')],
         ...(isManager ? [['a_attribuer', 'À attribuer', n('a_attribuer')] as [string, string, number]] : []),
         ['attribue', 'À programmer', n('attribue')], ['programme', 'Programmés', n('programme')],
         ['a_relancer', 'À relancer', n('a_relancer')], ['clos', 'Gagnés / perdus'],
+        ...(follower ? [['terrain', 'Deals terrain (suivi)', n('terrain')] as [string, string, number]] : []),
       ]} />
       {list.length === 0 ? <Empty>Aucun deal ici.</Empty> : (
         <div className="table-wrap">

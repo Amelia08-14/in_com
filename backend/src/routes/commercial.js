@@ -3,7 +3,7 @@ const router = require('express').Router();
 const { q, one } = require('../db');
 const { allow, COMMERCIAL } = require('../auth');
 const { notify, notifyRole, wrap, HttpError } = require('../util');
-const { signClient, markLeadHandled, nextContractNo } = require('../flow');
+const { signClient, markLeadHandled, nextContractNo, changeClientEmail } = require('../flow');
 
 const MANAGERS = ['admin', 'responsable_commercial'];
 const isManager = (u) => MANAGERS.includes(u.role);
@@ -104,7 +104,10 @@ router.patch('/prospects/:id', allow(...COMMERCIAL), wrap(async (req, res) => {
   if (!fields.length) throw new HttpError(400, 'Aucun champ modifiable');
   if (fields.includes('name') && !String(req.body.name || '').trim()) throw new HttpError(400, 'Le nom est obligatoire');
   const val = (f) => (req.body[f] === '' && ['sector_id', 'offer_id'].includes(f) ? null : req.body[f]);
-  await q(`UPDATE prospects SET ${fields.map((f) => `${f}=?`).join(', ')} WHERE id=?`, [...fields.map(val), req.params.id]);
+  // Un e-mail corrigé change aussi l'identifiant de l'espace client (vérifié avant tout enregistrement)
+  if (fields.includes('email') && String(req.body.email || '').trim()) await changeClientEmail(req.params.id, req.body.email);
+  const rest = fields.filter((f) => f !== 'email' || !String(req.body.email || '').trim());
+  if (rest.length) await q(`UPDATE prospects SET ${rest.map((f) => `${f}=?`).join(', ')} WHERE id=?`, [...rest.map(val), req.params.id]);
   res.json({ ok: true });
 }));
 
@@ -129,7 +132,17 @@ router.get('/sectors', wrap(async (req, res) => {
 }));
 
 // ───────── Reporting quotidien ─────────
-router.post('/reports', allow('commercial_sedentaire', 'commercial_terrain', 'responsable_commercial'), wrap(async (req, res) => {
+// Une déclaration à la fois par commercial : deux envois simultanés (double appui, réseau lent) passent l'un après l'autre,
+// et le second est reconnu comme doublon (un seul processus API, voir ecosystem.config.js)
+const queues = new Map();
+function oneAtATime(key, fn) {
+  const next = (queues.get(key) || Promise.resolve()).catch(() => {}).then(fn);
+  queues.set(key, next);
+  next.finally(() => { if (queues.get(key) === next) queues.delete(key); }).catch(() => {});
+  return next;
+}
+
+router.post('/reports', allow('commercial_sedentaire', 'commercial_terrain', 'responsable_commercial'), wrap((req, res) => oneAtATime(`report-${req.user.id}`, async () => {
   const u = req.user;
   const { prospect_id, prospect, reason, notes, documents_url } = req.body;
   // Le responsable commercial (et la direction) déclare des appels comme des visites
@@ -146,6 +159,19 @@ router.post('/reports', allow('commercial_sedentaire', 'commercial_terrain', 're
 
   let pid = prospect_id;
   let isNew = false;
+  // Envoi en double (connexion lente, double appui, nouvel essai) : la même déclaration reçue dans les 3 minutes
+  // n'est enregistrée qu'une fois, et un nouveau prospect n'est pas créé deux fois.
+  if (!pid && prospect?.name) {
+    const same = await one('SELECT id FROM prospects WHERE created_by=? AND name=? AND created_at >= NOW() - INTERVAL 3 MINUTE ORDER BY id DESC LIMIT 1',
+      [u.id, String(prospect.name).trim()]);
+    if (same) pid = same.id;
+  }
+  if (pid) {
+    const dup = await one(
+      `SELECT id FROM reports WHERE user_id=? AND prospect_id=? AND reason=? AND channel=? AND COALESCE(notes,'')=?
+       AND created_at >= NOW() - INTERVAL 3 MINUTE LIMIT 1`, [u.id, pid, reason, channel, String(notes || '')]);
+    if (dup) return res.json({ ok: true, duplicate: true, prospect_id: pid, effects: ['Déjà enregistré : cette déclaration était bien arrivée au premier envoi.'] });
+  }
   if (!pid) {
     // Nouveau prospect : le commercial remplit les informations nécessaires
     if (!prospect?.name) throw new HttpError(400, 'Nom du prospect obligatoire');
@@ -202,7 +228,7 @@ router.post('/reports', allow('commercial_sedentaire', 'commercial_terrain', 're
     effects.push(`Client signé : contrat N° ${signed.contractNo}, dossier créé. Le recouvrement confirme le paiement, puis la production démarre toute seule. Vous serez prévenu.`);
   }
   res.json({ ok: true, prospect_id: pid, effects, signed });
-}));
+})));
 
 router.get('/reports', allow(...COMMERCIAL), wrap(async (req, res) => {
   const { from, to, reason, entry_type, name, user_id } = req.query;
@@ -221,14 +247,26 @@ router.get('/reports', allow(...COMMERCIAL), wrap(async (req, res) => {
      WHERE ${where.join(' AND ')} ORDER BY r.created_at DESC LIMIT 500`, params));
 }));
 
+// Suppression d'une déclaration (doublon, erreur de saisie) : par son auteur, ou par la direction et le responsable commercial.
+// Les effets déjà produits (label de la fiche, deal, dossier signé) ne sont pas annulés : ils se corrigent sur la fiche ou le dossier.
+router.delete('/reports/:id', allow(...COMMERCIAL), wrap(async (req, res) => {
+  const r = await one('SELECT id, user_id FROM reports WHERE id=?', [req.params.id]);
+  if (!r) throw new HttpError(404, 'Déclaration introuvable');
+  if (!isManager(req.user) && r.user_id !== req.user.id) throw new HttpError(403, 'Vous ne pouvez supprimer que vos propres déclarations');
+  await q('DELETE FROM reports WHERE id=?', [r.id]);
+  res.json({ ok: true });
+}));
+
 // ───────── Deals ─────────
 router.get('/deals', allow(...COMMERCIAL), wrap(async (req, res) => {
   const { status, type } = req.query;
   const where = ['1=1'];
   const params = [];
   if (!isManager(req.user)) {
-    // Deals attribués + deals à relancer qui reviennent chez le créateur
-    where.push("(d.assigned_to=? OR (d.created_by=? AND d.status='a_relancer'))");
+    // Deals attribués + deals à relancer qui reviennent chez le créateur ;
+    // le commercial sédentaire suit aussi tous les deals terrain (lecture seule : l'issue reste au commercial terrain)
+    const followTerrain = req.user.role === 'commercial_sedentaire' ? " OR d.type='terrain'" : '';
+    where.push(`(d.assigned_to=? OR (d.created_by=? AND d.status='a_relancer')${followTerrain})`);
     params.push(req.user.id, req.user.id);
   }
   if (status) { where.push('d.status=?'); params.push(status); }
@@ -299,6 +337,11 @@ router.post('/deals/:id/outcome', allow(...COMMERCIAL), wrap(async (req, res) =>
   if (outcome === 'gagne' && (!hasDocs || !req.body.offer_id)) {
     throw new HttpError(400, !hasDocs ? 'Documents obligatoires pour un client signé : ajoutez la photo ou le PDF du contrat' : 'Choisissez la formule signée : un pack ou une formule sur mesure');
   }
+  // Même issue renvoyée dans les 3 minutes (connexion lente) : déjà enregistrée
+  const dupOutcome = await one(
+    "SELECT id FROM reports WHERE user_id=? AND prospect_id=? AND reason='issue_deal' AND outcome=? AND created_at >= NOW() - INTERVAL 3 MINUTE LIMIT 1",
+    [req.user.id, deal.prospect_id, outcome]);
+  if (dupOutcome) return res.json({ ok: true, duplicate: true });
   if (outcome === 'reprogrammer') {
     if (!scheduled_at) throw new HttpError(400, 'Nouvelle date obligatoire');
     await q("UPDATE deals SET scheduled_at=?, status='programme' WHERE id=?", [scheduled_at.replace('T', ' '), deal.id]);
@@ -335,7 +378,10 @@ router.get('/calendar', allow(...COMMERCIAL), wrap(async (req, res) => {
   const { from, to } = req.query;
   const where = ['d.scheduled_at IS NOT NULL'];
   const params = [];
-  if (!isManager(req.user)) { where.push('d.assigned_to=?'); params.push(req.user.id); }
+  if (!isManager(req.user)) {
+    // Le commercial sédentaire voit aussi les rendez-vous terrain, pour les suivre
+    where.push(req.user.role === 'commercial_sedentaire' ? "(d.assigned_to=? OR d.type='terrain')" : 'd.assigned_to=?'); params.push(req.user.id);
+  }
   if (from) { where.push('DATE(d.scheduled_at)>=?'); params.push(from); }
   if (to) { where.push('DATE(d.scheduled_at)<=?'); params.push(to); }
   res.json(await q(

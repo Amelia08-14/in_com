@@ -86,19 +86,19 @@ router.get('/history', wrap(async (req, res) => {
   const p = await one('SELECT documents_url, drive_url, updated_at FROM prospects WHERE id=?', [prospectId]);
   const links = [];
   const seen = new Set();
-  const add = (url, label, date = null, who = null) => {
+  const add = (url, label, date = null, who = null, kind = null, reportId = null) => {
     const u = String(url || '').trim();
     if (!/^https?:\/\//i.test(u) || seen.has(u)) return;
     seen.add(u);
-    links.push({ url: u, label, date, who });
+    links.push({ url: u, label, date, who, kind, report_id: reportId });
   };
-  if (!isClient) add(p?.documents_url, 'Documents donnés à la signature');
-  add(p?.drive_url, 'Dossier Drive partagé avec le client');
+  if (!isClient) add(p?.documents_url, 'Documents donnés à la signature', null, null, 'documents');
+  add(p?.drive_url, 'Dossier Drive partagé avec le client', null, null, 'drive');
   if (!isClient) {
     const reps = await q(
-      `SELECT r.documents_url, r.created_at, u.name FROM reports r LEFT JOIN users u ON u.id=r.user_id
+      `SELECT r.id, r.documents_url, r.created_at, u.name FROM reports r LEFT JOIN users u ON u.id=r.user_id
        WHERE r.prospect_id=? AND r.documents_url IS NOT NULL AND r.documents_url<>'' ORDER BY r.created_at DESC LIMIT 50`, [prospectId]);
-    for (const r of reps) add(r.documents_url, 'Lien joint au reporting', r.created_at, r.name);
+    for (const r of reps) add(r.documents_url, 'Lien joint au reporting', r.created_at, r.name, 'report', r.id);
   }
   // Conceptions envoyées : la dernière version de chaque tâche ; le client ne voit que ce qui lui a été présenté
   const deliverables = await q(
@@ -108,6 +108,23 @@ router.get('/history', wrap(async (req, res) => {
      WHERE t.prospect_id=? ${isClient ? "AND t.status IN ('validation_client','validee','publiee')" : ''}
      ORDER BY v.created_at DESC LIMIT 200`, [prospectId]);
   res.json({ links, deliverables });
+}));
+
+// Lien Drive saisi par erreur : corrigé ou retiré par l'équipe qui suit le client (url vide = retiré)
+router.patch('/links', wrap(async (req, res) => {
+  if (req.user.role === 'client') throw new HttpError(403, 'Accès refusé');
+  const { prospect_id: prospectId, kind, report_id: reportId } = req.body || {};
+  if (!(await canAccess(req.user, Number(prospectId)))) throw new HttpError(403, 'Vous ne suivez pas ce client');
+  let url = String(req.body?.url || '').trim().slice(0, 500);
+  if (url && !/^https?:\/\//i.test(url)) url = `https://${url}`;
+  if (url && !/^https:\/\/[^\s]+\.[^\s]+/.test(url)) throw new HttpError(400, 'Lien invalide');
+  if (kind === 'documents' || kind === 'drive') {
+    await q(`UPDATE prospects SET ${kind === 'drive' ? 'drive_url' : 'documents_url'}=? WHERE id=?`, [url || null, prospectId]);
+  } else if (kind === 'report') {
+    const r = await q('UPDATE reports SET documents_url=? WHERE id=? AND prospect_id=?', [url || null, reportId, prospectId]);
+    if (!r.affectedRows) throw new HttpError(404, 'Déclaration introuvable');
+  } else throw new HttpError(400, 'Lien inconnu');
+  res.json({ ok: true, url: url || null });
 }));
 
 router.get('/:id/download', wrap(async (req, res) => {
