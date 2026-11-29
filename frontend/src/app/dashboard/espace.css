@@ -645,3 +645,13 @@ label.btn { cursor: pointer; }
   .range-actions .btn { flex: 1; }
   .seg-ctl button { padding: 8px 6px; font-size: 13px; }
 }
+
+/* Tâches : nouvelle échéance pour les tâches cochées */
+.due-bar { position: sticky; top: 72px; z-index: 15; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; padding: 12px 16px; margin-bottom: 12px; border-radius: 14px; background: var(--navy); color: #fff; box-shadow: var(--shadow); }
+.due-bar > b { align-self: center; }
+.due-bar .field > span { color: rgba(255, 255, 255, .75); }
+.due-bar .field .input { height: 34px; }
+.due-bar .btn-ghost { color: #fff; border-color: rgba(255, 255, 255, .4); }
+table.t tr.row-picked td { background: var(--info-soft); }
+table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--navy); cursor: pointer; }
+@media (max-width: 720px) { .due-bar { top: 66px; } .due-bar .field { flex: 1 1 100%; } }

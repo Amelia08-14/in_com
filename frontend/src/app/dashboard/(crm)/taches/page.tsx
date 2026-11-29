@@ -95,6 +95,15 @@ function AllTasks() {
   const [open, setOpen] = useState<number | null>(null);
   const [create, setCreate] = useState(false);
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  // Échéances : les responsables cochent une ou plusieurs tâches et leur donnent une nouvelle date
+  const canDue = ['admin', 'responsable_technique', 'responsable_communication'].includes(me.role);
+  const [picked, setPicked] = useState<number[]>([]);
+  const [due, setDue] = useState(new Date().toISOString().slice(0, 10));
+  const visible = (rows || []).filter((t) => !['validee', 'publiee'].includes(t.status));
+  const toggle = (id: number) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  const allOn = visible.length > 0 && visible.every((t) => picked.includes(t.id));
+  const applyDue = () => run(() => api('/tasks/due', { body: { ids: picked, due_date: due } }),
+    `Échéance du ${due.split('-').reverse().join('/')} pour ${picked.length} tâche${picked.length > 1 ? 's' : ''}`, () => { setPicked([]); reload(); });
 
   return (
     <>
@@ -115,13 +124,25 @@ function AllTasks() {
         <select className="select" value={f.client_id} onChange={set('client_id')}><option value="">Tous les clients</option>{clients?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
         <select className="select" value={f.part} onChange={set('part')}><option value="">Création et modification</option><option value="creation">Création</option><option value="modification">Modification</option></select>
       </div>
+      {canDue && picked.length > 0 && (
+        <div className="due-bar">
+          <b>{picked.length} tâche{picked.length > 1 ? 's' : ''} sélectionnée{picked.length > 1 ? 's' : ''}</b>
+          <label className="field"><span>Nouvelle échéance</span><input className="input" type="date" value={due} onChange={(e) => setDue(e.target.value)} /></label>
+          <button className="btn btn-primary btn-sm" disabled={!due} onClick={applyDue}>Appliquer</button>
+          <button className="btn btn-ghost btn-sm" onClick={() => setPicked([])}>Désélectionner</button>
+        </div>
+      )}
       {rows?.length === 0 ? <Empty>Aucune tâche.</Empty> : (
         <div className="table-wrap">
           <table className="t">
-            <thead><tr><th>Tâche</th><th>Client</th><th>Intervenant</th><th>Deadline</th><th>Modif.</th><th>Statut</th></tr></thead>
+            <thead><tr>
+              {canDue && <th style={{ width: 36 }}><input type="checkbox" aria-label="Tout sélectionner" checked={allOn} onChange={() => setPicked(allOn ? [] : visible.map((t) => t.id))} /></th>}
+              <th>Tâche</th><th>Client</th><th>Intervenant</th><th>Échéance</th><th>Modif.</th><th>Statut</th>
+            </tr></thead>
             <tbody>
               {rows?.map((t) => (
-                <tr key={t.id} className="click" onClick={() => setOpen(t.id)}>
+                <tr key={t.id} className={`click ${picked.includes(t.id) ? 'row-picked' : ''}`} onClick={() => setOpen(t.id)}>
+                  {canDue && <td onClick={(e) => e.stopPropagation()}>{!['validee', 'publiee'].includes(t.status) && <input type="checkbox" aria-label={`Sélectionner ${t.theme}`} checked={picked.includes(t.id)} onChange={() => toggle(t.id)} />}</td>}
                   <td><b>{t.theme}</b><span className="sub">{t.type} · {t.part}</span></td>
                   <td>{t.client_name}</td>
                   <td>{t.assigned_name}</td>

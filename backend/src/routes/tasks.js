@@ -41,9 +41,11 @@ async function generateDailyTasks(date = new Date(), prospectId = null) {
     const before = created;
     for (const [type, quota] of [['conception', c.posts_month], ['story', c.stories_month], ['reel', c.reels_month]]) {
       if (!quota) continue;
+      // Compté sur la date de création (et non l'échéance) : une échéance déplacée par un responsable
+      // ne fait ni recréer la tâche du jour, ni sortir la tâche du quota du mois
       const already = await one(
-        `SELECT COUNT(*) n, SUM(due_date=?) today FROM tasks WHERE prospect_id=? AND type=? AND part='creation'
-         AND reassigned_from IS NULL AND due_date BETWEEN ? AND LAST_DAY(?)`, [day, c.id, type, monthStart, monthStart]);
+        `SELECT COUNT(*) n, SUM(DATE(created_at)=?) today FROM tasks WHERE prospect_id=? AND type=? AND part='creation'
+         AND reassigned_from IS NULL AND created_at >= ? AND created_at < LAST_DAY(?) + INTERVAL 1 DAY`, [day, c.id, type, monthStart, monthStart]);
       if (Number(already.today) > 0) continue; // déjà généré aujourd'hui
       const remaining = quota - already.n;
       if (remaining <= 0) continue;
@@ -228,6 +230,31 @@ router.post('/', allow('responsable_technique', 'responsable_communication'), wr
   await q('INSERT IGNORE INTO client_assignments (prospect_id, user_id, role, assigned_by) VALUES (?,?,?,?)', [prospect_id, assigned_to, role, req.user.id]);
   await notify(assigned_to, `Nouvelle tâche (${client?.name || 'client'}) : ${theme}${due_date ? ` · pour le ${String(due_date).split('-').reverse().join('/')}` : ''}`, '/dashboard/taches');
   res.json({ id: r.insertId });
+}));
+
+// Échéance d'une ou plusieurs tâches, fixée par un responsable (direction, responsable technique ou communication).
+// Le retard se calcule ensuite sur cette date ; chaque intervenant est prévenu une fois.
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+router.post('/due', allow('responsable_technique', 'responsable_communication'), wrap(async (req, res) => {
+  const ids = [].concat(req.body?.ids || []).map(Number).filter(Boolean).slice(0, 500);
+  const due = String(req.body?.due_date || '');
+  if (!ids.length) throw new HttpError(400, 'Choisissez au moins une tâche');
+  if (!DAY.test(due)) throw new HttpError(400, 'Date invalide');
+  const rows = await q('SELECT t.id, t.due_date, t.assigned_to, t.theme, p.name AS client_name FROM tasks t JOIN prospects p ON p.id=t.prospect_id WHERE t.id IN (?)', [ids]);
+  const changed = rows.filter((t) => String(t.due_date).slice(0, 10) !== due);
+  for (const t of changed) {
+    await q('UPDATE tasks SET due_date=? WHERE id=?', [due, t.id]);
+    await log(t.id, req.user.id, 'echeance', null, `Échéance : ${String(t.due_date).slice(0, 10).split('-').reverse().join('/')} → ${due.split('-').reverse().join('/')}`);
+  }
+  const label = due.split('-').reverse().join('/');
+  const byUser = {};
+  for (const t of changed) (byUser[t.assigned_to] ||= []).push(t);
+  for (const [uid, list] of Object.entries(byUser)) {
+    await notify(Number(uid), list.length === 1
+      ? `Nouvelle échéance pour « ${list[0].theme || list[0].client_name} » : ${label}.`
+      : `Nouvelle échéance pour ${list.length} de vos tâches : ${label}.`, '/dashboard/taches');
+  }
+  res.json({ ok: true, changed: changed.length });
 }));
 
 // Suppression d'une tâche : réservée à la direction (historique et versions partent avec)

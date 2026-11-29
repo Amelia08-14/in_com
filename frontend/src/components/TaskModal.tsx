@@ -11,7 +11,7 @@ import ClientFiles from '@/components/ClientFiles';
 const ACTION_LABEL: Record<string, string> = {
   generation: 'Tâche générée par le CRM', ouverture: 'Ouverte', creation: 'Conception ajoutée', modification: 'Modification terminée',
   validation_technique: 'Validée en interne', refus_technique: 'Refusée par le responsable technique', refus_cc: 'Modification demandée par le CC',
-  refus_client: 'Modification demandée par le client', refus_cm: 'Modification demandée par le community manager', validation_client: 'Validée', publication: 'Publiée', reattribution: 'Réattribuée', creation_manuelle: 'Créée', lien_corrige: 'Lien corrigé',
+  refus_client: 'Modification demandée par le client', refus_cm: 'Modification demandée par le community manager', validation_client: 'Validée', publication: 'Publiée', reattribution: 'Réattribuée', creation_manuelle: 'Créée', lien_corrige: 'Lien corrigé', echeance: 'Échéance modifiée',
 };
 
 // Prochaine étape de la tâche, dite à la personne qui l'ouvre
@@ -49,6 +49,9 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
   const [to, setTo] = useState('');
   // Correction du lien d'une version (mauvais lien Drive, Canva…)
   const [fix, setFix] = useState<{ version: number; url: string } | null>(null);
+  // Échéance fixée par un responsable
+  const canDue = ['admin', 'responsable_technique', 'responsable_communication'].includes(me.role);
+  const [due, setDue] = useState<string | null>(null);
   const { data: gds } = useData<any[]>(isResp ? '/users?role=graphiste' : null);
   const done = () => { reload(); onDone(); };
   const act = (path: string, body: any, msg: string, close = true) => run(() => api(`/tasks/${id}/${path}`, { body }), msg, () => { done(); if (close) onClose(); });
@@ -71,7 +74,16 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
         <span className="badge neutral">{t.type}</span>
         <span className="badge neutral">{t.part === 'modification' ? 'Modification' : 'Création'}</span>
         {t.modif_count > 0 && <span className="badge danger">{t.modif_count} modif.</span>}
-        <span style={{ color: 'var(--muted)', fontSize: 13 }}>Deadline {fmtDate(t.due_date)}</span>
+        {due !== null ? (
+          <span className="files-add">
+            <input className="input" type="date" value={due} onChange={(e) => setDue(e.target.value)} autoFocus />
+            <button className="btn btn-primary btn-xs" disabled={!due} onClick={() => run(() => api('/tasks/due', { body: { ids: [id], due_date: due } }), 'Échéance modifiée', () => { setDue(null); done(); })}>Enregistrer</button>
+            <button className="btn btn-ghost btn-xs" onClick={() => setDue(null)}>Annuler</button>
+          </span>
+        ) : <>
+          <span style={{ color: 'var(--muted)', fontSize: 13 }}>Échéance {fmtDate(t.due_date)}</span>
+          {canDue && !['validee', 'publiee'].includes(t.status) && <button className="link-btn" style={{ fontSize: 13 }} onClick={() => setDue(String(t.due_date).slice(0, 10))}>Modifier</button>}
+        </>}
       </div>
       <NextStep step={taskStep(t, me)} />
       <dl className="kv">
