@@ -15,7 +15,8 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="fr" className={`${slab.variable} ${sans.variable} ${mono.variable}`}>
-      <body>{children}</body>
+      {/* Certaines extensions du navigateur (ColorZilla, Grammarly…) ajoutent des attributs au body : sans effet sur le CRM */}
+      <body suppressHydrationWarning>{children}</body>
     </html>
   );
 }
