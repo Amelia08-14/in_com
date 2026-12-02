@@ -214,3 +214,5 @@ async function remindCalendars() {
 module.exports = router;
 module.exports.remindCalendars = remindCalendars;
 module.exports.monthLabel = monthLabel;
+module.exports.weekRange = weekRange;
+module.exports.dueDate = dueDate;

@@ -688,3 +688,6 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
 /* Boutons toujours à portée de main, même avec un mois long à faire défiler */
 .editorial-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; position: sticky; bottom: 0; background: #fff; padding: 10px 0 4px; border-top: 1px solid var(--line); z-index: 2; }
 .editorial-actions .input { flex: 1 1 260px; }
+
+.editorial-import { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 10px 12px; border-radius: 10px; background: var(--info-soft); }
+.editorial-import small { flex: 1 1 260px; color: var(--muted); font-size: 12.5px; }

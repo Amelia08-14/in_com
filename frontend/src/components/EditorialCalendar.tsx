@@ -3,11 +3,53 @@
 // Calendrier éditorial d'un abonnement : le mois découpé en 4 semaines.
 // Le community manager (ou un responsable) prépare les contenus, l'envoie au client ; le client valide ou demande
 // une modification. À la validation, chaque contenu devient une tâche avec l'échéance de sa semaine.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useData, useToast } from '@/components/ui';
 import { api, fmtDate } from '@/lib/api';
 import { useMe } from '@/lib/me';
 import { TASK_STATUS } from '@/lib/labels';
+import { downloadCsv, readSheet } from '@/lib/sheet';
+
+// ───── Import Excel : une ligne par contenu (Semaine · Type · Sujet · Consigne · Date de publication) ─────
+const COLS = ['Semaine', 'Type', 'Sujet', 'Consigne', 'Date de publication'];
+const norm = (s: string) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+function typeOf(v: string) {
+  const s = norm(v);
+  if (/stor/.test(s)) return 'story';
+  if (/reel/.test(s)) return 'reel';
+  if (/video|tournage/.test(s)) return 'video';
+  if (/photo|shooting/.test(s)) return 'photo';
+  return 'conception'; // post, publication, visuel, carrousel…
+}
+// Date : 2026-12-10, 10/12/2026, 10/12 ou numéro de date Excel
+function dateOf(v: string, month: string) {
+  const s = String(v || '').trim();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = s.match(/^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?$/);
+  if (m) return `${m[3] ? (m[3].length === 2 ? `20${m[3]}` : m[3]) : month.slice(0, 4)}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  if (/^\d{5}(\.\d+)?$/.test(s)) return new Date(Date.UTC(1899, 11, 30) + Math.floor(Number(s)) * 86400000).toISOString().slice(0, 10);
+  return '';
+}
+function rowsToItems(rows: string[][], month: string): { items: Item[]; skipped: number } {
+  const head = rows[0]?.map(norm) || [];
+  const hasHead = head.some((h) => /semaine|type|sujet|theme|consigne|date|titre/.test(h));
+  const find = (re: RegExp, fallback: number) => { const k = head.findIndex((h) => re.test(h)); return hasHead ? k : fallback; };
+  const c = { week: find(/semaine|week|^s$/, 0), type: find(/type|format/, 1), theme: find(/sujet|theme|titre|idee/, 2), brief: find(/consigne|brief|description|texte|detail/, 3), date: find(/date|publication|jour/, 4) };
+  const items: Item[] = [];
+  let skipped = 0;
+  for (const r of hasHead ? rows.slice(1) : rows) {
+    const get = (k: number) => (k >= 0 ? String(r[k] ?? '').trim() : '');
+    if (!get(c.type) && !get(c.theme) && !get(c.brief)) { skipped++; continue; }
+    let date = dateOf(get(c.date), month);
+    if (date && !date.startsWith(month)) date = '';
+    const w = parseInt(get(c.week).replace(/\D/g, ''), 10);
+    // La date de publication décide de la semaine ; sinon la colonne Semaine, sinon la semaine 1
+    const week = date ? Math.min(4, Math.floor((Number(date.slice(8)) - 1) / 7) + 1) : w >= 1 && w <= 4 ? w : 1;
+    items.push({ week, type: typeOf(get(c.type)), theme: get(c.theme).slice(0, 200), brief: get(c.brief), publish_date: date });
+  }
+  return { items, skipped };
+}
 
 const TYPES: [string, string][] = [['conception', 'Post'], ['story', 'Story'], ['reel', 'Reel'], ['photo', 'Photo'], ['video', 'Vidéo']];
 const TYPE = Object.fromEntries(TYPES);
@@ -66,6 +108,25 @@ export default function EditorialCalendar({ d, onDone }: { d: any; onDone: () =>
   const setItem = (k: number, patch: Partial<Item>) => { setItems(items.map((it, i) => (i === k ? { ...it, ...patch } : it))); setDirty(true); };
   const add = (week: number) => { setItems([...items, { week, type: 'conception', theme: '', brief: '', publish_date: '' }]); setDirty(true); };
   const remove = (k: number) => { setItems(items.filter((_, i) => i !== k)); setDirty(true); };
+  const fileInput = useRef<HTMLInputElement>(null);
+  // Le fichier Excel remplace le contenu affiché ; rien n'est enregistré avant « Enregistrer »
+  async function importFile(file?: File | null) {
+    if (!file || !cal) return;
+    try {
+      const { items: rows, skipped } = rowsToItems(await readSheet(file), cal.month);
+      if (!rows.length) { toast('Aucun contenu trouvé dans ce fichier : une ligne par contenu (Semaine, Type, Sujet, Consigne, Date)', true); return; }
+      if (items.length && !confirm(`Remplacer les ${items.length} contenus affichés par les ${rows.length} du fichier ?`)) return;
+      setItems(rows); setDirty(true);
+      toast(`${rows.length} contenus importés${skipped ? ` (${skipped} ligne${skipped > 1 ? 's' : ''} vide${skipped > 1 ? 's' : ''} ignorée${skipped > 1 ? 's' : ''})` : ''} : vérifiez puis cliquez « Enregistrer »`);
+    } catch (e: any) { toast(e.message || 'Fichier illisible', true); }
+    finally { if (fileInput.current) fileInput.current.value = ''; }
+  }
+  // Modèle Excel : le calendrier affiché (à compléter dans Excel puis réimporter)
+  const exportTemplate = () => {
+    const rows = items.length ? items.map((it) => [it.week, TYPE[it.type], it.theme, it.brief, it.publish_date ? it.publish_date.split('-').reverse().join('/') : ''])
+      : [[1, 'Post', 'Exemple : promo de la semaine', 'Couleurs de la marque, logo en bas', ''], [2, 'Story', '', '', ''], [3, 'Reel', '', '', '']];
+    downloadCsv(`calendrier-${d.client_name || 'client'}-${cal.month}.csv`.replace(/[^\w.-]+/g, '-'), [COLS, ...rows]);
+  };
 
   if (!cals) return null;
   const editable = canEdit && cal && cal.status !== 'valide';
@@ -102,6 +163,14 @@ export default function EditorialCalendar({ d, onDone }: { d: any; onDone: () =>
       {cal && (
         <>
           {cal.status === 'modifier' && cal.note && <div className="notice">Le client demande : « {cal.note} »</div>}
+          {editable && (
+            <div className="editorial-import">
+              <button type="button" className="btn btn-dark btn-sm" onClick={() => fileInput.current?.click()}>Importer un fichier Excel</button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={exportTemplate}>{items.length ? 'Télécharger en Excel' : 'Télécharger le modèle'}</button>
+              <small>Une ligne par contenu : Semaine (1 à 4), Type (post, story, reel, photo, vidéo), Sujet, Consigne, Date de publication. Fichier .xlsx ou .csv.</small>
+              <input ref={fileInput} type="file" hidden accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => importFile(e.target.files?.[0])} />
+            </div>
+          )}
           {counts.length > 0 && <p className="progress-line" style={{ margin: 0 }}>{monthLabel(cal.month)} : {counts.map(([l, n]) => `${n} ${n > 1 ? PLURAL[l] : l.toLowerCase()}`).join(' · ')}</p>}
           <div className="editorial-weeks">
             {[1, 2, 3, 4].map((w) => {
