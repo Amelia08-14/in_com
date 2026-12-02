@@ -8,6 +8,8 @@
 // Simulation (rien n'est modifié) :  node src/convertir-hebdo.js
 // Application :                      node src/convertir-hebdo.js --appliquer
 // Autre mois :                       node src/convertir-hebdo.js --mois=2026-12 --appliquer
+// Client lancé en fin de mois précédent (paiement à partir du 22) : l'ancienne génération lui a créé tout le quota
+// avec une échéance immédiate ; ces tâches encore ouvertes sont la production de ce mois-ci et sont réparties sur ses semaines.
 // Sans compléter les quantités (seulement ranger et remettre à la semaine les tâches existantes) : ajouter --sans-ajout
 require('dotenv').config();
 const { q, one, pool } = require('./db');
@@ -28,12 +30,14 @@ const weekOf = (date) => { const d = Number(String(date).slice(8, 10)); return M
   const [from] = weekRange(month, 1);
   const to = weekRange(month, 4)[1];
   const today = ymd();
+  const prev = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 2, 1);
+  const lateFrom = weekRange(ymd(prev).slice(0, 7), 4)[0];
   // Semaine en cours (ou 1 si le mois n'a pas commencé) : les contenus manquants ne vont pas dans les semaines passées
   const firstWeek = today.startsWith(month) ? weekOf(today) : 1;
   console.log(`${APPLY ? 'APPLICATION' : 'SIMULATION (rien n’est modifié)'} · ${monthLabel(month)} · contenus manquants répartis à partir de la semaine ${firstWeek}\n`);
 
   const dossiers = await q(
-    `SELECT d.id, d.prospect_id, p.name, p.priority, o.posts_month, o.stories_month, o.reels_month
+    `SELECT d.id, d.prospect_id, d.payment_confirmed_at, p.name, p.priority, o.posts_month, o.stories_month, o.reels_month
      FROM dossiers d JOIN prospects p ON p.id=d.prospect_id LEFT JOIN offers o ON o.id=d.offer_id
      WHERE d.service_type='abonnement' AND d.status IN ('creation_en_cours','livre') AND d.payment_status<>'non_paye'
      ORDER BY p.name`);
@@ -50,30 +54,43 @@ const weekOf = (date) => { const d = Number(String(date).slice(8, 10)); return M
     const tasks = await q(
       `SELECT id, type, theme, status, due_date FROM tasks WHERE prospect_id=? AND type IN ('conception','story','reel')
        AND ((due_date BETWEEN ? AND ?) OR (created_at >= ? AND created_at < ? + INTERVAL 1 DAY)) ORDER BY due_date, id`, [d.prospect_id, from, to, from, to]);
+    // Lancé en fin de mois précédent : ses tâches ouvertes hors calendrier comptent pour ce mois-ci
+    const paid = String(d.payment_confirmed_at || '').slice(0, 10);
+    const carried = paid >= lateFrom && paid < from ? await q(
+      `SELECT t.id, t.type, t.theme, t.status, t.due_date FROM tasks t LEFT JOIN editorial_items i ON i.task_id=t.id
+       WHERE t.prospect_id=? AND t.type IN ('conception','story','reel') AND t.status IN (?) AND t.due_date < ? AND t.created_at < ?
+       AND i.id IS NULL ORDER BY t.id`, [d.prospect_id, OPEN, from, from]) : [];
+    // Réparties régulièrement, type par type, sur les semaines restantes
+    const weeks = [1, 2, 3, 4].filter((w) => w >= firstWeek);
+    const spread = (n, k) => weeks[Math.min(weeks.length - 1, Math.floor((k * weeks.length) / n))];
+    for (const type of ['conception', 'story', 'reel']) {
+      const list = carried.filter((t) => t.type === type);
+      list.forEach((t, k) => { t.week = spread(list.length, k); });
+    }
+    tasks.push(...carried);
     const quota = { conception: d.posts_month || 0, story: d.stories_month || 0, reel: d.reels_month || 0 };
     const missing = Object.entries(quota).map(([type, n]) => [type, NO_ADD ? 0 : Math.max(0, n - tasks.filter((t) => t.type === type).length)]);
     const toAdd = missing.reduce((s, [, n]) => s + n, 0);
     if (!tasks.length && !toAdd) { console.log(`= ${d.name} : ni tâche ni quota, ignoré`); continue; }
     if (toAdd && !gd) { console.log(`! ${d.name} : ${toAdd} contenus à créer mais aucun graphiste attribué, ignoré (attribuez-en un puis relancez)`); continue; }
 
-    const reschedule = tasks.filter((t) => OPEN.includes(t.status) && String(t.due_date) >= from);
-    console.log(`+ ${d.name} : ${tasks.length} tâche(s) existante(s) rangée(s) dans le calendrier, ${reschedule.length} remise(s) à l’échéance de leur semaine, ${toAdd} à créer${toAdd ? ` (${missing.filter(([, n]) => n).map(([t, n]) => `${n} ${n > 1 ? PLURAL[t] : LABEL[t].toLowerCase()}`).join(', ')})` : ''}${gd ? ` · graphiste : ${gd.name}` : ''}`);
+    const reschedule = tasks.filter((t) => OPEN.includes(t.status) && (t.week || String(t.due_date) >= from));
+    console.log(`+ ${d.name} : ${tasks.length} tâche(s) existante(s) rangée(s) dans le calendrier${carried.length ? ` (dont ${carried.length} du lancement du ${paid.slice(8, 10)}/${paid.slice(5, 7)})` : ''}, ${reschedule.length} remise(s) à l’échéance de leur semaine, ${toAdd} à créer${toAdd ? ` (${missing.filter(([, n]) => n).map(([t, n]) => `${n} ${n > 1 ? PLURAL[t] : LABEL[t].toLowerCase()}`).join(', ')})` : ''}${gd ? ` · graphiste : ${gd.name}` : ''}`);
     calendars++; moved += reschedule.length; added += toAdd;
     if (!APPLY) continue;
 
     const c = await q("INSERT INTO editorial_calendars (dossier_id, prospect_id, month, status, validated_at, submitted_at) VALUES (?,?,?, 'valide', NOW(), NOW())", [d.id, d.prospect_id, month]);
     let sort = 0;
     for (const t of tasks) {
-      const week = String(t.due_date) >= from ? weekOf(t.due_date) : 1;
+      const week = t.week || (String(t.due_date) >= from ? weekOf(t.due_date) : 1);
       await q('INSERT INTO editorial_items (calendar_id, week, type, theme, task_id, sort) VALUES (?,?,?,?,?,?)', [c.insertId, week, t.type, String(t.theme || '').split(' — ')[0].slice(0, 200), t.id, sort++]);
       if (reschedule.includes(t)) await q('UPDATE tasks SET due_date=? WHERE id=?', [dueDate(month, week, null), t.id]);
     }
     // Contenus manquants : répartis régulièrement sur les semaines restantes
-    const weeks = [1, 2, 3, 4].filter((w) => w >= firstWeek);
     for (const [type, n] of missing) {
       const done = tasks.filter((t) => t.type === type).length;
       for (let k = 0; k < n; k++) {
-        const week = weeks[Math.min(weeks.length - 1, Math.floor((k * weeks.length) / n))];
+        const week = spread(n, k);
         const theme = `${LABEL[type]} ${done + k + 1}/${quota[type]} · S${week} — ${d.name}`.slice(0, 200);
         const r = await q(
           `INSERT INTO tasks (prospect_id, dossier_id, assigned_to, type, part, theme, priority, due_date, status) VALUES (?,?,?,?, 'creation', ?, ?, ?, 'a_faire')`,
