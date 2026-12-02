@@ -15,6 +15,8 @@ async function daily() {
     const { ensureGenerated } = require('./routes/tasks');
     await ensureGenerated();
     await syncInvoices();
+    // Calendriers éditoriaux à préparer : rappel au community manager
+    await require('./routes/editorial').remindCalendars();
     lastDay = today;
   })().finally(() => { running = null; });
   return running;

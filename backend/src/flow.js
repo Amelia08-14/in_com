@@ -373,7 +373,16 @@ async function checkDelivery(dossierId) {
     monthly ? [OPEN_TASKS, d.prospect_id] : [OPEN_TASKS, d.prospect_id, d.id, d.created_at]);
   if (!Number(s.total) || Number(s.open) > 0) return false;
   if (hasCm && Number(s.to_publish) > 0) return false;
-  if (monthly && (Number(s.posts) < (d.posts_month || 0) || Number(s.stories) < (d.stories_month || 0) || Number(s.reels) < (d.reels_month || 0))) return false;
+  if (monthly) {
+    // Abonnement : le mois est livré quand tout le calendrier éditorial validé est produit ;
+    // sans calendrier validé pour le mois, rien n'est livré
+    const cal = await one("SELECT id FROM editorial_calendars WHERE dossier_id=? AND month=DATE_FORMAT(CURDATE(),'%Y-%m') AND status='valide'", [d.id]);
+    if (!cal) return false;
+    const c = await one(
+      `SELECT COUNT(*) n, SUM(t.id IS NULL OR t.status NOT IN ('validee','publiee') OR (? AND t.status='validee' AND t.type<>'dev')) waiting
+       FROM editorial_items i LEFT JOIN tasks t ON t.id=i.task_id WHERE i.calendar_id=?`, [hasCm ? 1 : 0, cal.id]);
+    if (!Number(c.n) || Number(c.waiting) > 0) return false;
+  }
 
   const month = new Date().toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
   await q("UPDATE dossiers SET status='livre' WHERE id=?", [d.id]);
@@ -398,7 +407,27 @@ async function checkDeliveryForProspect(prospectId) {
   for (const r of rows) await checkDelivery(r.id);
 }
 
+// ───────── Dossier administratif du client ─────────
+// Pièces déposées par le client depuis son profil après la signature (catégorie « administratif »)
+const ADMIN_DOCS = {
+  rc: 'Registre de commerce',
+  nif: 'NIF (identification fiscale)',
+  nis: 'NIS (identification statistique)',
+  ai: 'Article d’imposition',
+  identite: 'Pièce d’identité du gérant',
+  statuts: 'Statuts de la société',
+  autre: 'Autre pièce',
+};
+const requiredDocs = (accountType) => (accountType === 'particulier' ? ['identite'] : ['rc', 'nif', 'nis', 'ai', 'identite']);
+async function adminDocsState(prospectId) {
+  const p = await one('SELECT u.account_type FROM prospects p LEFT JOIN users u ON u.id=p.client_user_id WHERE p.id=?', [prospectId]);
+  const have = (await q("SELECT DISTINCT doc_type FROM client_files WHERE prospect_id=? AND category='administratif' AND doc_type IS NOT NULL", [prospectId])).map((r) => r.doc_type);
+  const required = requiredDocs(p?.account_type);
+  return { account_type: p?.account_type || 'entreprise', required, have, missing: required.filter((k) => !have.includes(k)) };
+}
+
 module.exports = {
+  ADMIN_DOCS, requiredDocs, adminDocsState,
   OPEN_TASKS, SERVICE_TYPES, fmt, nextContractNo, setContractNo, ensureClientAccount, changeClientEmail, saveCustomOffer, hasCustom, parseItems, saveItems, pickCommercial, newLead, markLeadHandled, cartStep, logDossier,
   signClient, serviceJob, createServiceTask, reopenDossier, checkDelivery, checkDeliveryForProspect,
 };

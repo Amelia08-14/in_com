@@ -5,6 +5,7 @@
 // Équipe : nom, téléphone et mot de passe.
 import { useEffect, useState } from 'react';
 import { PageHead, useAction, useData } from '@/components/ui';
+import AdminDocs from '@/components/AdminDocs';
 import { api, getUser, setSession, getToken } from '@/lib/api';
 
 export const PROFILE_EVENT = 'incom:profile';
@@ -130,6 +131,7 @@ export default function ProfilePage() {
         <div className="profile-actions"><span /><button className="btn btn-primary">Enregistrer</button></div>
       </form>
 
+      {isClient && <AdminDocs title="Mon dossier administratif" requireSigned />}
       <PasswordCard />
     </>
   );

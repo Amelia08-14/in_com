@@ -25,6 +25,7 @@ app.use('/api', auth, require('./routes/support'));
 app.use('/api', carts.crm);
 app.use('/api/files', auth, require('./routes/files'));
 app.use('/api/planning', auth, require('./routes/planning'));
+app.use('/api/editorial', auth, require('./routes/editorial'));
 
 app.use((req, res) => res.status(404).json({ error: 'Route inconnue' }));
 // eslint-disable-next-line no-unused-vars

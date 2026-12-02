@@ -107,15 +107,8 @@ function AllTasks() {
 
   return (
     <>
-      <PageHead title="Tâches de production" sub="Le CRM découpe le quota mensuel de chaque client en tâches quotidiennes (jours ouvrés dimanche → jeudi)."
+      <PageHead title="Tâches de production" sub="Les tâches viennent du calendrier éditorial de chaque client, validé par le client : une échéance par semaine (jours ouvrés dimanche → jeudi)."
         actions={<>
-          {me.role !== 'responsable_communication' && <button className="btn btn-ghost" onClick={async () => {
-            try {
-              const r = await api('/tasks/generate', { method: 'POST' });
-              toast(r.created ? `${r.created} tâche${r.created > 1 ? 's' : ''} créée${r.created > 1 ? 's' : ''} pour aujourd’hui` : 'Aucune nouvelle tâche : les quotas du jour sont déjà répartis, ou aucun client n’a de formule et de graphiste attribués.');
-              reload();
-            } catch (e: any) { toast(e.message, true); }
-          }}>Générer les tâches du jour</button>}
           <button className="btn btn-primary" onClick={() => setCreate(true)}>+ Nouvelle tâche</button>
         </>} />
       <div className="filters">

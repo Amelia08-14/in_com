@@ -3,8 +3,8 @@
 const router = require('express').Router();
 const { q, one } = require('../db');
 const { allow } = require('../auth');
-const { notify, notifyRole, ymd, remainingWorkdays, isWorkday, wrap, HttpError } = require('../util');
-const { cartStep, createServiceTask, reopenDossier, checkDeliveryForProspect, fmt } = require('../flow');
+const { notify, notifyRole, ymd, wrap, HttpError } = require('../util');
+const { cartStep, createServiceTask, checkDeliveryForProspect, fmt } = require('../flow');
 
 const OPEN = ['a_faire', 'en_cours', 'modification_demandee'];
 const PROD_ROLES = ['graphiste', 'photographe', 'developpeur', 'community_manager', 'media_buyer'];
@@ -21,50 +21,8 @@ async function getTask(id) {
   return t;
 }
 
-// ───────── Génération des tâches du jour à partir du quota mensuel ─────────
+// Les tâches de production viennent du calendrier éditorial validé (routes/editorial.js), plus de génération quotidienne.
 let lastGeneration = null;
-// prospectId : ne générer que pour ce client (lancement de production juste après le paiement)
-async function generateDailyTasks(date = new Date(), prospectId = null) {
-  if (!isWorkday(date)) return 0;
-  const day = ymd(date);
-  const monthStart = day.slice(0, 8) + '01';
-  const clients = await q(
-    `SELECT p.id, p.name, p.priority, o.posts_month, o.stories_month, o.reels_month, ca.user_id AS gd_id,
-       (SELECT d.id FROM dossiers d WHERE d.prospect_id=p.id AND d.status NOT IN ('signe') AND d.payment_status<>'non_paye' ORDER BY d.id DESC LIMIT 1) AS dossier_id
-     FROM prospects p JOIN offers o ON o.id=p.offer_id
-     JOIN client_assignments ca ON ca.prospect_id=p.id AND ca.role='graphiste'
-     WHERE p.label='client' ${prospectId ? 'AND p.id=?' : ''}`, prospectId ? [prospectId] : []);
-  const daysLeft = remainingWorkdays(date);
-  let created = 0;
-  for (const c of clients) {
-    if (!c.dossier_id) continue; // pas de production sans paiement confirmé
-    const before = created;
-    for (const [type, quota] of [['conception', c.posts_month], ['story', c.stories_month], ['reel', c.reels_month]]) {
-      if (!quota) continue;
-      // Compté sur la date de création (et non l'échéance) : une échéance déplacée par un responsable
-      // ne fait ni recréer la tâche du jour, ni sortir la tâche du quota du mois
-      const already = await one(
-        `SELECT COUNT(*) n, SUM(DATE(created_at)=?) today FROM tasks WHERE prospect_id=? AND type=? AND part='creation'
-         AND reassigned_from IS NULL AND created_at >= ? AND created_at < LAST_DAY(?) + INTERVAL 1 DAY`, [day, c.id, type, monthStart, monthStart]);
-      if (Number(already.today) > 0) continue; // déjà généré aujourd'hui
-      const remaining = quota - already.n;
-      if (remaining <= 0) continue;
-      const n = Math.ceil(remaining / Math.max(daysLeft, 1));
-      for (let i = 0; i < n; i++) {
-        const r = await q(
-          `INSERT INTO tasks (prospect_id, dossier_id, assigned_to, type, part, theme, priority, due_date, status)
-           VALUES (?,?,?,?, 'creation', ?, ?, ?, 'a_faire')`,
-          [c.id, c.dossier_id, c.gd_id, type, `${{ story: 'Story', reel: 'Reel' }[type] || 'Conception'} ${already.n + i + 1}/${quota} — ${c.name}`, c.priority, day]);
-        await log(r.insertId, null, 'generation', 'a_faire');
-        created++;
-      }
-    }
-    // Nouveau mois d'abonnement : le dossier livré le mois dernier repasse en production
-    if (created > before) await reopenDossier(c.dossier_id, 'Nouveau mois de production');
-  }
-  if (!prospectId) await checkLateAlerts();
-  return created;
-}
 
 // ───────── Lancement automatique de la production dès le paiement ─────────
 // Équipe nécessaire selon la prestation. Chaque rôle manquant est confié au collaborateur le moins chargé
@@ -110,13 +68,20 @@ async function launchProduction(dossierId, byUserId) {
     await q("UPDATE dossiers SET status='creation_en_cours' WHERE id=?", [d.id]);
     await log2(d.id, byUserId, 'creation_en_cours', `Production lancée automatiquement${added.length ? ` · équipe : ${added.map((a) => `${a.name} (${ROLE_NAME[a.role]})`).join(', ')}` : ''}`);
   }
-  let created = await generateDailyTasks(new Date(), d.prospect_id);
+  let created = 0;
   if (starting) {
     // Services ponctuels du devis ou de la formule sur mesure : une tâche chacun
     for (const it of await q('SELECT label, quantity FROM dossier_items WHERE dossier_id=?', [d.id])) {
       if (await createServiceTask({ prospectId: d.prospect_id, dossierId: d.id, label: it.label, quantity: it.quantity, byUserId, origin: 'Service du dossier' })) created++;
     }
     await cartStep(d.id, 'en_production', 'Paiement reçu : la production a démarré');
+    // Abonnement : le community manager déjà en place prépare le calendrier éditorial (un nouveau CM l'apprend ci-dessous)
+    if (d.service_type === 'abonnement') {
+      const cms = await q("SELECT user_id FROM client_assignments WHERE prospect_id=? AND role='community_manager'", [d.prospect_id]);
+      const fresh = added.filter((x) => x.role === 'community_manager').map((x) => x.id);
+      const others = cms.map((c) => c.user_id).filter((id) => !fresh.includes(id));
+      if (others.length) await notify(others, `${d.client_name} a payé : préparez son calendrier éditorial du mois et faites-le valider par le client.`, '/dashboard/dossiers');
+    }
     if (d.signed_by && d.signed_by !== byUserId) {
       await notify(d.signed_by, `Paiement reçu pour ${d.client_name} (${fmt(d.amount)}) : la production démarre. Rien à faire de votre côté.`, '/dashboard/dossiers');
     }
@@ -124,8 +89,10 @@ async function launchProduction(dossierId, byUserId) {
   }
   const quota = offer ? [offer.posts_month && `${offer.posts_month} posts`, offer.stories_month && `${offer.stories_month} stories`, offer.reels_month && `${offer.reels_month} reels`].filter(Boolean).join(', ') : '';
   for (const a of added) {
-    const what = a.role === 'graphiste' && quota ? ` · ${quota} par mois, découpés en tâches quotidiennes` : '';
-    const todo = a.role === 'charge_clientele' ? ' Appelez le client sous 24 h pour vous présenter.' : ' Vos tâches arrivent dans Mes tâches.';
+    const what = a.role === 'graphiste' && quota ? ` · ${quota} par mois` : '';
+    const todo = a.role === 'charge_clientele' ? ' Appelez le client sous 24 h pour vous présenter.'
+      : a.role === 'community_manager' ? ' Préparez son calendrier éditorial du mois et faites-le valider : les tâches du graphiste en découlent.'
+      : ' Vos tâches arrivent dans Mes tâches dès que le calendrier éditorial est validé.';
     await notify(a.id, `Nouveau client : ${d.client_name}${offer ? ` (formule ${offer.name})` : ''}${what}.${todo}`, a.role === 'charge_clientele' ? '/dashboard/dossiers' : '/dashboard/taches');
   }
   if (d.client_user_id) {
@@ -146,11 +113,13 @@ async function log2(dossierId, userId, status, note) {
   await q('INSERT INTO dossier_history (dossier_id, user_id, status, note) VALUES (?,?,?,?)', [dossierId, userId, status, note]);
 }
 
+// Contrôle quotidien : les tâches ne sont plus générées chaque jour (elles viennent du calendrier éditorial
+// validé par le client, semaine par semaine) ; seuls les retards sont surveillés.
 async function ensureGenerated() {
   const today = ymd();
   if (lastGeneration === today) return;
   lastGeneration = today;
-  await generateDailyTasks();
+  await checkLateAlerts();
 }
 
 // Retard cumulé ≥ 3 jours de travail (en volume) → notification au responsable technique
@@ -381,10 +350,6 @@ router.post('/:id/reassign', allow('responsable_technique'), wrap(async (req, re
   res.json({ ok: true });
 }));
 
-router.post('/generate', allow('responsable_technique'), wrap(async (req, res) => {
-  const n = await generateDailyTasks();
-  res.json({ created: n });
-}));
 
 // ───────── Reporting & diagnostic GD ─────────
 async function gdStats(userId, from, to) {
@@ -468,6 +433,5 @@ router.post('/clients/:id/assign', allow('responsable_technique', 'responsable_c
 }));
 
 module.exports = router;
-module.exports.generateDailyTasks = generateDailyTasks;
 module.exports.launchProduction = launchProduction;
 module.exports.ensureGenerated = ensureGenerated;

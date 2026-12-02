@@ -9,9 +9,10 @@ const crypto = require('crypto');
 const { q, one } = require('../db');
 const { COMMERCIAL } = require('../auth');
 const { notify, wrap, HttpError } = require('../util');
+const { ADMIN_DOCS, adminDocsState } = require('../flow');
 
 const DIR = path.resolve(process.env.UPLOAD_DIR || path.join(__dirname, '../../uploads'));
-const CATEGORIES = ['contrat', 'charte', 'logo', 'photo', 'document'];
+const CATEGORIES = ['contrat', 'administratif', 'charte', 'logo', 'photo', 'document'];
 // Rôles qui voient tous les clients (et donc tous leurs documents)
 const ALL = ['admin', 'responsable_communication', 'responsable_commercial', 'responsable_technique', 'recouvrement', ...COMMERCIAL];
 // Affichés directement dans le navigateur ; tout le reste est téléchargé
@@ -45,6 +46,8 @@ router.post('/', wrap(async (req, res) => {
   let dossierId = req.query.dossier_id ? Number(req.query.dossier_id) : null;
   if (dossierId && !(await one('SELECT id FROM dossiers WHERE id=? AND prospect_id=?', [dossierId, prospectId]))) dossierId = null;
   const category = CATEGORIES.includes(req.query.category) ? req.query.category : 'document';
+  // Pièce du dossier administratif : son type précis (registre de commerce, NIF…)
+  const docType = category === 'administratif' && ADMIN_DOCS[req.query.doc_type] ? req.query.doc_type : (category === 'administratif' ? 'autre' : null);
   const name = safeName(req.query.name);
   const ext = path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g, '').slice(0, 8);
   const now = new Date();
@@ -52,16 +55,25 @@ router.post('/', wrap(async (req, res) => {
   fs.mkdirSync(path.dirname(path.join(DIR, rel)), { recursive: true });
   fs.writeFileSync(path.join(DIR, rel), body);
   const mime = String(req.query.type || '').slice(0, 120) || 'application/octet-stream';
-  const r = await q('INSERT INTO client_files (prospect_id, dossier_id, category, name, mime, size, path, uploaded_by) VALUES (?,?,?,?,?,?,?,?)',
-    [prospectId, dossierId, category, name, mime, body.length, rel, req.user.id]);
+  const r = await q('INSERT INTO client_files (prospect_id, dossier_id, category, doc_type, name, mime, size, path, uploaded_by) VALUES (?,?,?,?,?,?,?,?,?)',
+    [prospectId, dossierId, category, docType, name, mime, body.length, rel, req.user.id]);
 
   // Le client a déposé des documents : son équipe est prévenue
   if (prospectId && req.user.role === 'client') {
     const team = await q('SELECT DISTINCT user_id FROM client_assignments WHERE prospect_id=?', [prospectId]);
     const p = await one('SELECT name FROM prospects WHERE id=?', [prospectId]);
-    await notify(team.map((t) => t.user_id), `${p?.name} a déposé un document (${category}) : ${name}`, '/dashboard/clients');
+    const what = docType ? `une pièce administrative (${ADMIN_DOCS[docType]})` : `un document (${category})`;
+    await notify(team.map((t) => t.user_id), `${p?.name} a déposé ${what} : ${name}`, '/dashboard/clients');
+    // Pièces administratives : le responsable communication suit les dossiers complets
+    if (docType) {
+      const st = await adminDocsState(prospectId);
+      if (!st.missing.length) {
+        const { notifyRole } = require('../util');
+        await notifyRole('responsable_communication', `Dossier administratif complet pour ${p?.name}.`, '/dashboard/dossiers');
+      }
+    }
   }
-  res.json({ id: r.insertId, name, category, size: body.length, mime });
+  res.json({ id: r.insertId, name, category, doc_type: docType, size: body.length, mime });
 }));
 
 router.get('/', wrap(async (req, res) => {
@@ -71,8 +83,18 @@ router.get('/', wrap(async (req, res) => {
   if (!prospectId) return res.json([]);
   if (!(await canAccess(req.user, prospectId))) throw new HttpError(403, 'Vous ne suivez pas ce client');
   res.json(await q(
-    `SELECT f.id, f.category, f.name, f.mime, f.size, f.dossier_id, f.created_at, u.name AS uploaded_by_name, u.role AS uploaded_by_role, f.uploaded_by
-     FROM client_files f LEFT JOIN users u ON u.id=f.uploaded_by WHERE f.prospect_id=? ORDER BY FIELD(f.category,'contrat','charte','logo','photo','document'), f.created_at DESC`, [prospectId]));
+    `SELECT f.id, f.category, f.doc_type, f.name, f.mime, f.size, f.dossier_id, f.created_at, u.name AS uploaded_by_name, u.role AS uploaded_by_role, f.uploaded_by
+     FROM client_files f LEFT JOIN users u ON u.id=f.uploaded_by WHERE f.prospect_id=? ORDER BY FIELD(f.category,'contrat','administratif','charte','logo','photo','document'), f.created_at DESC`, [prospectId]));
+}));
+
+// Dossier administratif : pièces attendues (selon entreprise ou particulier), déposées et manquantes
+router.get('/admin', wrap(async (req, res) => {
+  let prospectId = Number(req.query.prospect_id) || null;
+  if (!prospectId && req.user.role === 'client') prospectId = (await one('SELECT id FROM prospects WHERE client_user_id=? ORDER BY id LIMIT 1', [req.user.id]))?.id;
+  if (!prospectId) return res.json(null);
+  if (!(await canAccess(req.user, prospectId))) throw new HttpError(403, 'Vous ne suivez pas ce client');
+  const signed = await one('SELECT id FROM dossiers WHERE prospect_id=? LIMIT 1', [prospectId]);
+  res.json({ ...(await adminDocsState(prospectId)), signed: !!signed, labels: ADMIN_DOCS });
 }));
 
 // Fichiers d'avant les documents du CRM : liens donnés à la signature ou au reporting, dossier Drive partagé,

@@ -2,10 +2,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState } from 'react';
 import { Badge, Modal, PageHead, Tabs, useAction, useData, useToast, Empty } from '@/components/ui';
-import { api, fmtDA, fmtDate } from '@/lib/api';
+import { API_URL, api, fmtDA, fmtDate, getToken } from '@/lib/api';
 import { useMe } from '@/lib/me';
 import { DOSSIER_FLOW, DOSSIER_STATUS, PAYMENT_STATUS, ROLE_LABELS, SERVICE_TYPE, TASK_STATUS } from '@/lib/labels';
 import NextStep, { type Step } from '@/components/NextStep';
+import EditorialCalendar from '@/components/EditorialCalendar';
+import AdminDocs from '@/components/AdminDocs';
 import CustomOffer, { ServiceLines } from '@/components/CustomOffer';
 import ClientFiles from '@/components/ClientFiles';
 import ClientAccess from '@/components/ClientAccess';
@@ -124,8 +126,9 @@ function autoText(d: any) {
   const q = o ? [o.posts_month && `${o.posts_month} posts`, o.stories_month && `${o.stories_month} stories`, o.reels_month && `${o.reels_month} reels`].filter(Boolean).join(', ') : '';
   if (!o) return 'Tâches automatiques : choisissez d’abord la formule (offre ou sur mesure), le CRM répartira ensuite les tâches tout seul.';
   if (!q) return 'Cette formule n’a pas de quota mensuel : seuls ses services ponctuels deviennent des tâches, au paiement.';
-  if (d.status === 'signe') return `Tâches automatiques : dès le paiement confirmé, ${q} par mois sont répartis chaque jour ouvré entre les tâches du graphiste. Rien à créer à la main.`;
-  return `Tâches automatiques : ${q} par mois, réparties chaque jour ouvré pour le graphiste du client. Le formulaire ci-dessus ne sert qu’aux demandes en plus de la formule.`;
+  if (d.service_type === 'abonnement') return `Tâches du calendrier éditorial : ${q} par mois, répartis par le community manager sur les 4 semaines ; elles sont créées dès que le client valide le calendrier. Le formulaire ci-dessus ne sert qu’aux demandes en plus.`;
+  if (d.status === 'signe') return `Dès le paiement confirmé, les services du dossier deviennent des tâches.`;
+  return 'Les services du dossier sont des tâches ; le formulaire ci-dessus sert aux demandes en plus.';
 }
 
 function DossierTasks({ d, canCreate, onDone }: { d: any; canCreate: boolean; onDone: () => void }) {
@@ -200,6 +203,19 @@ function Flow({ status }: { status: string }) {
 }
 
 // Fin de l'engagement : date du paiement + nombre de mois
+// Export des dossiers clients et de leur état (fichier CSV ouvert par Excel)
+const EXPORTERS = ['admin', 'responsable_communication', 'responsable_commercial', 'responsable_technique', 'recouvrement'];
+async function exportDossiers(tab: string) {
+  const status = ['signe', 'creation_en_cours', 'livre', 'retard'].includes(tab) ? `?status=${tab}` : '';
+  const res = await fetch(`${API_URL}/dossiers/export${status}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Export impossible');
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = `dossiers-clients-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
 function engagementEnd(d: any) {
   const t = new Date(String(d.payment_confirmed_at).replace(' ', 'T'));
   t.setMonth(t.getMonth() + Number(d.engagement_months));
@@ -240,6 +256,18 @@ function dossierStep(d: any, me: any): Step {
   if (!d.offer_id) return ['responsable_communication', 'admin'].includes(role)
     ? { title: 'Choisir la formule du client', you: 'Ce dossier est en production sans formule : aucune tâche n’est créée. Choisissez une offre ou une formule sur mesure dans « Modifier le dossier ».', then: 'l’équipe manquante est attribuée et les tâches du jour sont créées aussitôt.' }
     : { tone: 'wait', title: 'Formule manquante', you: 'Aucune tâche n’est créée tant que le responsable communication n’a pas choisi la formule (pack ou sur mesure).' };
+  // Abonnement : rien ne se produit avant le calendrier éditorial du mois validé
+  const cal = d.editorial;
+  if (d.service_type === 'abonnement' && cal?.status !== 'valide') {
+    const editors = ['community_manager', 'responsable_communication', 'admin', 'charge_clientele'];
+    if (role === 'client') return cal?.status === 'a_valider'
+      ? { title: 'Valider votre calendrier éditorial', you: 'Votre programme du mois est prêt, semaine par semaine : validez-le ou demandez une modification plus bas.', then: 'la production démarre aussitôt.' }
+      : { tone: 'wait', title: 'Calendrier en préparation', you: 'Votre community manager prépare le programme du mois ; vous serez prévenu pour le valider.' };
+    if (editors.includes(role)) return cal?.status === 'a_valider'
+      ? { tone: 'wait', title: 'Calendrier chez le client', you: 'Relancez le client s’il n’a pas répondu sous 48 h. S’il donne son accord par téléphone, cliquez « Valider pour le client ».', then: 'les tâches du mois sont créées, semaine par semaine.' }
+      : { title: cal?.status === 'modifier' ? 'Corriger le calendrier éditorial' : 'Préparer le calendrier éditorial', you: cal?.status === 'modifier' ? `Le client demande : « ${cal.note} ». Corrigez puis renvoyez-le.` : 'Répartissez les contenus du mois sur les 4 semaines (sujets, consignes, dates), puis envoyez-le au client.', then: 'à la validation, chaque contenu devient une tâche pour le graphiste, avec l’échéance de sa semaine.' };
+    return { tone: 'wait', title: 'Calendrier éditorial en cours', you: 'Le community manager prépare le calendrier du mois et le fait valider : les tâches arrivent ensuite, semaine par semaine.' };
+  }
   const progress = progressText(d.progress);
   if (role === 'client') return { tone: 'wait', title: 'Production en cours', you: progress, then: 'validez chaque contenu dans « À valider ». Le projet passe « Livré » quand tout est produit.' };
   if (role === 'charge_clientele') return { title: 'Faire valider le client', you: `${progress}. Relancez le client si un contenu attend depuis plus de 48 h.`, then: 'chaque contenu validé part au community manager.' };
@@ -470,6 +498,8 @@ function DossierModal({ id, onClose, onDone }: { id: number; onClose: () => void
         <TeamForm d={d} staff={staff || []} onDone={done} key={`${d.cc_id}-${d.team.map((t: any) => `${t.role}:${t.id}`).join(',')}`} />
       )}
 
+      {d.service_type === 'abonnement' && <EditorialCalendar d={d} onDone={done} />}
+      {me.role !== 'client' && <AdminDocs prospectId={d.prospect_id} title={d.admin_docs?.missing?.length ? `Dossier administratif · ${d.admin_docs.missing.length} pièce${d.admin_docs.missing.length > 1 ? 's' : ''} à recevoir` : 'Dossier administratif · complet'} />}
       {me.role !== 'client' && <DossierTasks d={d} canCreate={canTask} onDone={done} />}
 
       <div>
@@ -499,6 +529,7 @@ export default function Dossiers() {
     <>
       <PageHead
         title={me.role === 'client' ? 'Mes projets' : 'Dossiers clients'}
+        actions={EXPORTERS.includes(me.role) && <button className="btn btn-ghost" onClick={() => exportDossiers(tab).catch((e) => alert(e.message))}>Exporter (Excel)</button>}
         sub={me.role === 'client' ? 'Suivez chaque prestation, de la signature à la livraison. Vous validez chaque contenu dans « À valider ».'
           : 'Signé → paiement confirmé (équipe et tâches attribuées toutes seules) → En production (validation conception par conception) → Livré dès que le mois ou le projet est produit.'}
       />

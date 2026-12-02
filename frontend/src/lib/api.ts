@@ -72,13 +72,13 @@ export const fmtDate = (s?: string | null, withTime = false) => {
 export const fmtDA = (n?: number | null) => (n == null ? '—' : `${Number(n).toLocaleString('fr-FR')} DA`);
 
 // ───────── Documents du client (fichiers déposés dans le CRM) ─────────
-export type FileRow = { id: number; name: string; category: string; mime?: string; size: number; created_at?: string; uploaded_by?: number; uploaded_by_name?: string; uploaded_by_role?: string };
+export type FileRow = { id: number; name: string; category: string; doc_type?: string | null; mime?: string; size: number; created_at?: string; uploaded_by?: number; uploaded_by_name?: string; uploaded_by_role?: string };
 
 // Dépôt d'un fichier : envoyé tel quel, son nom et sa catégorie dans l'adresse (25 Mo maximum)
-export async function uploadFile(file: File, o: { prospect_id?: number | null; dossier_id?: number | null; category?: string } = {}): Promise<FileRow> {
+export async function uploadFile(file: File, o: { prospect_id?: number | null; dossier_id?: number | null; category?: string; doc_type?: string } = {}): Promise<FileRow> {
   if (file.size > 25 * 1024 * 1024) throw new Error(`${file.name} : fichier trop volumineux (25 Mo maximum)`);
   const token = getToken();
-  const res = await fetch(`${API_URL}/files${qs({ prospect_id: o.prospect_id, dossier_id: o.dossier_id, category: o.category || 'document', name: file.name, type: file.type })}`, {
+  const res = await fetch(`${API_URL}/files${qs({ prospect_id: o.prospect_id, dossier_id: o.dossier_id, category: o.category || 'document', doc_type: o.doc_type, name: file.name, type: file.type })}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: file,

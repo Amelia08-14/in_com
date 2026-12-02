@@ -5,8 +5,8 @@ const router = require('express').Router();
 const { q, one } = require('../db');
 const { allow } = require('../auth');
 const { notify, wrap, HttpError } = require('../util');
-const { launchProduction, generateDailyTasks } = require('./tasks');
-const { saveCustomOffer, parseItems, saveItems, createServiceTask, setContractNo, ensureClientAccount, changeClientEmail } = require('../flow');
+const { launchProduction } = require('./tasks');
+const { saveCustomOffer, parseItems, saveItems, createServiceTask, setContractNo, ensureClientAccount, changeClientEmail, ADMIN_DOCS, requiredDocs, adminDocsState } = require('../flow');
 const { BILLING_COLS, billing, billingFor, syncInvoices } = require('../billing');
 
 async function log(dossierId, userId, status, note = null) {
@@ -58,6 +58,56 @@ router.get('/', wrap(async (req, res) => {
   res.json(req.query.status === 'retard' ? out.filter((r) => r.billing.state === 'en_retard') : out);
 }));
 
+// Export des dossiers clients et de leur état (CSV lisible par Excel) : responsables, direction, recouvrement
+const csvCell = (v) => {
+  const s = v == null ? '' : String(v);
+  return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+router.get('/export', allow('responsable_communication', 'responsable_commercial', 'responsable_technique', 'recouvrement'), wrap(async (req, res) => {
+  const where = ['1=1'];
+  const params = [];
+  if (req.query.status && req.query.status !== 'retard') { where.push('d.status=?'); params.push(req.query.status); }
+  const rows = await q(
+    `SELECT d.*, p.name AS client_name, p.phone AS client_phone, p.email AS client_email, p.id AS pid, cu.account_type,
+       o.name AS offer, o.custom_dossier_id, s.name AS signed_by_name, c.name AS cc_name, ${MONEY},
+       ${BILLING_COLS.replace('d.id, d.contract_no, ', '')},
+       (SELECT GROUP_CONCAT(CONCAT(u.name, ' (', ca.role, ')') ORDER BY ca.role SEPARATOR ', ') FROM client_assignments ca JOIN users u ON u.id=ca.user_id WHERE ca.prospect_id=d.prospect_id) AS team,
+       (SELECT status FROM editorial_calendars ec WHERE ec.dossier_id=d.id AND ec.month=DATE_FORMAT(CURDATE(),'%Y-%m')) AS calendar_status,
+       (SELECT COUNT(*) FROM tasks t WHERE t.prospect_id=d.prospect_id AND DATE_FORMAT(t.due_date,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m')) AS month_tasks,
+       (SELECT COUNT(*) FROM tasks t WHERE t.prospect_id=d.prospect_id AND DATE_FORMAT(t.due_date,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m') AND t.status IN ('validee','publiee')) AS month_done,
+       (SELECT GROUP_CONCAT(DISTINCT f.doc_type) FROM client_files f WHERE f.prospect_id=d.prospect_id AND f.category='administratif') AS admin_docs
+     FROM dossiers d JOIN prospects p ON p.id=d.prospect_id LEFT JOIN users cu ON cu.id=p.client_user_id LEFT JOIN offers o ON o.id=d.offer_id
+     LEFT JOIN users s ON s.id=d.signed_by LEFT JOIN users c ON c.id=d.cc_id
+     WHERE ${where.join(' AND ')} ORDER BY d.contract_no IS NULL, d.contract_no, d.id`, params);
+  const STEP = { signe: 'Signé · à encaisser', creation_en_cours: 'En production', livre: 'Livré' };
+  const PAY = { en_attente: 'En attente', paye: 'Payé', non_paye: 'Non payé' };
+  const CAL = { brouillon: 'En préparation', a_valider: 'Chez le client', modifier: 'Modification demandée', valide: 'Validé' };
+  const BILL = { a_jour: 'À jour', en_retard: 'En retard', solde: 'Soldé' };
+  const head = ['N° contrat', 'Client', 'Téléphone', 'E-mail', 'Formule', 'Prestation', 'Engagement (mois)', 'Étape', 'Paiement',
+    'Contrat (DA)', 'Encaissé (DA)', 'Reste (DA)', 'Échéances', 'Retard (DA)', 'Prochaine échéance', 'Signé par', 'Signé le', 'Payé le',
+    'Chargé de clientèle', 'Équipe', 'Calendrier du mois', 'Contenus du mois validés', 'Dossier administratif', 'Mis à jour'];
+  const lines = [head.map(csvCell).join(';')];
+  for (const r of rows) {
+    money(r);
+    const b = billing(r);
+    const missing = requiredDocs(r.account_type).filter((k) => !String(r.admin_docs || '').split(',').includes(k));
+    const date = (v) => (v ? String(v).slice(0, 10).split('-').reverse().join('/') : '');
+    lines.push([
+      r.contract_no || '', r.client_name, r.client_phone, r.client_email, r.offer ? (r.custom_dossier_id ? 'Sur mesure' : r.offer) : 'À choisir',
+      r.service_type, r.engagement_months || '', STEP[r.status] || r.status, PAY[r.payment_status] || r.payment_status,
+      r.contract_total, r.paid_total, Math.max(0, r.contract_total - r.paid_total), BILL[b.state] || b.state || '', b.late_amount || '',
+      b.next ? `${date(b.next.due_date)} · ${b.next.rest} DA` : '', r.signed_by_name, date(r.created_at), date(r.payment_confirmed_at),
+      r.cc_name, r.team, CAL[r.calendar_status] || (r.service_type === 'abonnement' && r.status !== 'signe' ? 'À préparer' : ''),
+      r.month_tasks ? `${r.month_done} / ${r.month_tasks}` : '', missing.length ? `Manque : ${missing.map((k) => ADMIN_DOCS[k]).join(', ')}` : 'Complet',
+      date(r.updated_at),
+    ].map(csvCell).join(';'));
+  }
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="dossiers-clients-${new Date().toISOString().slice(0, 10)}.csv"`);
+  // BOM : Excel lit correctement les accents
+  res.send(`\uFEFF${lines.join('\r\n')}`);
+}));
+
 router.get('/:id', wrap(async (req, res) => {
   const d = await getDossier(req.params.id);
   const u = req.user;
@@ -92,7 +142,10 @@ router.get('/:id', wrap(async (req, res) => {
   const bill = await billingFor(d.id);
   const account = d.client_user_id ? await one('SELECT id, email, last_login_at, must_change_password, active FROM users WHERE id=?', [d.client_user_id]) : null;
   const files = await one('SELECT COUNT(*) n FROM client_files WHERE prospect_id=?', [d.prospect_id]);
-  res.json({ ...d, ...totals, payments, billing: bill, account: u.role === 'client' ? null : account, files_count: Number(files?.n) || 0,
+  // Calendrier éditorial du mois et pièces administratives : pour l'encadré « Prochaine étape »
+  const editorial = await one("SELECT id, month, status, note FROM editorial_calendars WHERE dossier_id=? AND month=DATE_FORMAT(CURDATE(),'%Y-%m')", [d.id]);
+  const adminDocs = await adminDocsState(d.prospect_id);
+  res.json({ ...d, ...totals, editorial, admin_docs: adminDocs, payments, billing: bill, account: u.role === 'client' ? null : account, files_count: Number(files?.n) || 0,
     offer, items, history, team, client, tasks, carts, progress: { ...progress, quota, monthly } });
 }));
 
@@ -320,9 +373,7 @@ router.post('/:id/assign', allow('responsable_communication'), wrap(async (req, 
     await q("UPDATE dossiers SET status='creation_en_cours' WHERE id=?", [d.id]);
     await log(d.id, req.user.id, 'creation_en_cours', 'Tâches réparties');
   }
-  // Un graphiste ajouté ou changé reçoit tout de suite les tâches du jour
-  const created = await generateDailyTasks(new Date(), d.prospect_id);
-  res.json({ ok: true, created });
+  res.json({ ok: true, created: 0 });
 }));
 
 module.exports = router;

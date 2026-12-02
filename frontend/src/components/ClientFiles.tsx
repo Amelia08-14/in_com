@@ -8,7 +8,8 @@ import { api, fmtDate, fmtSize, openFile, uploadFile, type FileRow } from '@/lib
 import { useMe } from '@/lib/me';
 
 export const FILE_CATEGORIES: [string, string][] = [
-  ['charte', 'Charte graphique'], ['logo', 'Logos'], ['photo', 'Photos et visuels'], ['contrat', 'Contrat et documents officiels'], ['document', 'Autres documents'],
+  ['charte', 'Charte graphique'], ['logo', 'Logos'], ['photo', 'Photos et visuels'], ['contrat', 'Contrat et documents officiels'],
+  ['administratif', 'Dossier administratif'], ['document', 'Autres documents'],
 ];
 const LABEL = Object.fromEntries(FILE_CATEGORIES);
 

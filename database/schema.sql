@@ -3,7 +3,7 @@
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
-DROP TABLE IF EXISTS client_files, dossier_invoices, dossier_payments, dossier_items, cart_events, cart_items, carts, notifications, contact_requests, orders, services, tickets,
+DROP TABLE IF EXISTS editorial_items, editorial_calendars, client_files, dossier_invoices, dossier_payments, dossier_items, cart_events, cart_items, carts, notifications, contact_requests, orders, services, tickets,
   task_history, task_versions, tasks, client_assignments, dossier_history, dossiers,
   deal_history, deals, reports, prospects, offers, user_sectors, sectors, users;
 
@@ -235,6 +235,7 @@ CREATE TABLE client_files (
   prospect_id INT NULL,
   dossier_id INT NULL,
   category VARCHAR(20) NOT NULL DEFAULT 'document',
+  doc_type VARCHAR(30) NULL,               -- pièce du dossier administratif (rc, nif, nis, ai, identite…)
   name VARCHAR(200) NOT NULL,
   mime VARCHAR(120) NULL,
   size INT NOT NULL DEFAULT 0,
@@ -246,6 +247,43 @@ CREATE TABLE client_files (
   FOREIGN KEY (dossier_id) REFERENCES dossiers(id) ON DELETE SET NULL,
   FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE SET NULL
 );
+
+-- Calendrier éditorial du mois (semaine par semaine), validé par le client avant de créer les tâches
+CREATE TABLE editorial_calendars (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  dossier_id INT NOT NULL,
+  prospect_id INT NOT NULL,
+  month CHAR(7) NOT NULL,                   -- AAAA-MM
+  status VARCHAR(12) NOT NULL DEFAULT 'brouillon',   -- brouillon, a_valider, modifier, valide
+  note VARCHAR(500) NULL,                   -- remarque du client quand il demande une modification
+  created_by INT NULL,
+  submitted_at DATETIME NULL,
+  validated_by INT NULL,
+  validated_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_calendar (dossier_id, month),
+  FOREIGN KEY (dossier_id) REFERENCES dossiers(id) ON DELETE CASCADE,
+  FOREIGN KEY (prospect_id) REFERENCES prospects(id) ON DELETE CASCADE,
+  FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
+  FOREIGN KEY (validated_by) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE editorial_items (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  calendar_id INT NOT NULL,
+  week TINYINT NOT NULL,                    -- 1 à 4 (jours 1-7, 8-14, 15-21, 22-fin du mois)
+  type VARCHAR(12) NOT NULL DEFAULT 'conception',     -- conception (post), story, reel, photo, video
+  theme VARCHAR(200) NULL,
+  brief TEXT NULL,
+  publish_date DATE NULL,
+  task_id INT NULL,                         -- tâche créée à la validation
+  sort INT NOT NULL DEFAULT 0,
+  INDEX (calendar_id),
+  FOREIGN KEY (calendar_id) REFERENCES editorial_calendars(id) ON DELETE CASCADE,
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE SET NULL
+);
+
 
 CREATE TABLE dossier_history (
   id INT AUTO_INCREMENT PRIMARY KEY,
