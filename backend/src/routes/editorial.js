@@ -90,22 +90,78 @@ router.post('/', wrap(async (req, res) => {
   res.json(await withItems(await getCalendar(r.insertId)));
 }));
 
-// Contenus du calendrier (remplacés en entier) : tant qu'il n'est pas validé
+// Contenus du calendrier, à tout moment (même validé) : l'équipe garde la main sur tout le mois.
+// Avant validation : la liste est simplement remplacée.
+// Calendrier validé : chaque contenu garde sa tâche ; une modification met à jour la tâche (si elle n'est pas
+// encore rendue), un contenu ajouté crée sa tâche aussitôt, un contenu retiré supprime sa tâche si personne
+// ne l'a commencée (une tâche commencée est gardée).
+const cleanItem = (it, month) => ({
+  id: Number(it.id) || null,
+  week: Math.min(4, Math.max(1, parseInt(it.week, 10) || 1)),
+  type: TYPES[it.type] ? it.type : 'conception',
+  theme: String(it.theme || '').slice(0, 200) || null,
+  brief: String(it.brief || '').slice(0, 4000) || null,
+  publish_date: /^\d{4}-\d{2}-\d{2}$/.test(it.publish_date || '') && String(it.publish_date).startsWith(month) ? it.publish_date : null,
+});
 router.put('/:id', wrap(async (req, res) => {
   const c = await getCalendar(req.params.id);
   if (!(await canEdit(req.user, c.prospect_id))) throw new HttpError(403, 'Accès refusé');
-  if (c.status === 'valide') throw new HttpError(400, 'Calendrier déjà validé : ajoutez une tâche ponctuelle pour un contenu en plus');
-  const items = (Array.isArray(req.body.items) ? req.body.items : []).slice(0, 200);
-  await q('DELETE FROM editorial_items WHERE calendar_id=?', [c.id]);
+  const items = (Array.isArray(req.body.items) ? req.body.items : []).slice(0, 300).map((it) => cleanItem(it, c.month));
+  if (c.status !== 'valide') {
+    await q('DELETE FROM editorial_items WHERE calendar_id=?', [c.id]);
+    let sort = 0;
+    for (const it of items) {
+      await q('INSERT INTO editorial_items (calendar_id, week, type, theme, brief, publish_date, sort) VALUES (?,?,?,?,?,?,?)',
+        [c.id, it.week, it.type, it.theme, it.brief, it.publish_date, sort++]);
+    }
+    return res.json(await withItems(await getCalendar(c.id)));
+  }
+
+  const p = await one('SELECT name FROM prospects WHERE id=?', [c.prospect_id]);
+  const before = await q('SELECT i.*, t.status AS task_status, t.assigned_to FROM editorial_items i LEFT JOIN tasks t ON t.id=i.task_id WHERE i.calendar_id=?', [c.id]);
+  const keep = new Set(items.filter((i) => i.id).map((i) => i.id));
+  const report = { updated: 0, added: 0, removed: 0, kept: 0 };
+  const touched = {};
+  // Retirés : tâche supprimée si personne ne l'a commencée, sinon gardée (le contenu sort seulement du calendrier)
+  for (const old of before.filter((o) => !keep.has(o.id))) {
+    await q('DELETE FROM editorial_items WHERE id=?', [old.id]);
+    if (old.task_id && old.task_status === 'a_faire') {
+      await q('DELETE FROM tasks WHERE id=?', [old.task_id]);
+      touched[old.assigned_to] = (touched[old.assigned_to] || 0) + 1;
+      report.removed++;
+    } else if (old.task_id) report.kept++;
+    else report.removed++;
+  }
   let sort = 0;
   for (const it of items) {
-    const week = Math.min(4, Math.max(1, parseInt(it.week, 10) || 1));
-    const type = TYPES[it.type] ? it.type : 'conception';
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(it.publish_date || '') && String(it.publish_date).startsWith(c.month) ? it.publish_date : null;
-    await q('INSERT INTO editorial_items (calendar_id, week, type, theme, brief, publish_date, sort) VALUES (?,?,?,?,?,?,?)',
-      [c.id, week, type, String(it.theme || '').slice(0, 200) || null, String(it.brief || '').slice(0, 4000) || null, date, sort++]);
+    const old = it.id && before.find((o) => o.id === it.id);
+    if (old) {
+      const changed = old.week !== it.week || old.type !== it.type || (old.theme || null) !== it.theme || (old.brief || null) !== it.brief || (old.publish_date || null) !== it.publish_date;
+      await q('UPDATE editorial_items SET week=?, type=?, theme=?, brief=?, publish_date=?, sort=? WHERE id=?', [it.week, it.type, it.theme, it.brief, it.publish_date, sort++, it.id]);
+      // La tâche suit le contenu tant qu'elle n'est pas rendue (pas d'échéance ni de consigne changée sous les pieds d'une validation)
+      if (changed && old.task_id && OPEN.includes(old.task_status)) {
+        const brief = [it.brief, it.publish_date && `Publication prévue le ${it.publish_date.split('-').reverse().join('/')}`].filter(Boolean).join('\n') || null;
+        await q('UPDATE tasks SET type=?, theme=?, brief=?, due_date=? WHERE id=?',
+          [it.type, `${it.theme || TYPES[it.type]} · S${it.week} — ${p.name}`.slice(0, 200), brief, dueDate(c.month, it.week, it.publish_date), old.task_id]);
+        await q("INSERT INTO task_history (task_id, user_id, action, status, note) VALUES (?,?, 'modification_calendrier', ?, 'Contenu modifié dans le calendrier éditorial')", [old.task_id, req.user.id, old.task_status]);
+        touched[old.assigned_to] = (touched[old.assigned_to] || 0) + 1;
+      }
+      if (changed) report.updated++;
+    } else {
+      // Ajouté : sa tâche est créée tout de suite (createTasks prend les contenus sans tâche)
+      await q('INSERT INTO editorial_items (calendar_id, week, type, theme, brief, publish_date, sort) VALUES (?,?,?,?,?,?,?)',
+        [c.id, it.week, it.type, it.theme, it.brief, it.publish_date, sort++]);
+      report.added++;
+    }
   }
-  res.json(await withItems(await getCalendar(c.id)));
+  if (report.added) await createTasks(c, req.user);
+  const label = monthLabel(c.month);
+  for (const [id, n] of Object.entries(touched)) {
+    if (Number(id)) await notify(Number(id), `Calendrier de ${label} modifié pour ${p.name} : ${n} tâche${n > 1 ? 's' : ''} mise${n > 1 ? 's' : ''} à jour ou retirée${n > 1 ? 's' : ''}. Voir « Mes tâches ».`, '/dashboard/taches');
+  }
+  const parts = [report.added && `${report.added} ajouté(s)`, report.updated && `${report.updated} modifié(s)`, report.removed && `${report.removed} retiré(s)`, report.kept && `${report.kept} retiré(s) du calendrier, tâche déjà commencée gardée`].filter(Boolean);
+  if (parts.length) await logDossier(c.dossier_id, req.user.id, 'creation_en_cours', `Calendrier de ${label} modifié après validation : ${parts.join(', ')}`);
+  res.json({ ...(await withItems(await getCalendar(c.id))), report });
 }));
 
 // Envoi au client pour validation

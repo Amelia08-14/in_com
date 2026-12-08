@@ -94,7 +94,17 @@ export default function EditorialCalendar({ d, onDone }: { d: any; onDone: () =>
     try { await fn(); toast(ok); done(); return true; } catch (e: any) { toast(e.message, true); return false; }
   };
   const create = (m: string) => call(async () => { await api('/editorial', { body: { dossier_id: d.id, month: m } }); setMonth(m); }, `Calendrier de ${monthLabel(m)} préparé avec les quantités de la formule`);
-  const save = () => call(() => api(`/editorial/${cal.id}`, { method: 'PUT', body: { items } }), 'Calendrier enregistré');
+  // Calendrier validé : chaque changement met à jour les tâches (le bilan s'affiche)
+  const save = async () => {
+    try {
+      const r = await api(`/editorial/${cal.id}`, { method: 'PUT', body: { items } });
+      const b = r.report;
+      const parts = b ? [b.added && `${b.added} tâche(s) créée(s)`, b.updated && `${b.updated} mise(s) à jour`, b.removed && `${b.removed} retirée(s)`, b.kept && `${b.kept} déjà commencée(s), gardée(s)`].filter(Boolean) : [];
+      toast(parts.length ? `Calendrier enregistré : ${parts.join(', ')}` : 'Calendrier enregistré');
+      done();
+      return true;
+    } catch (e: any) { toast(e.message, true); return false; }
+  };
   const submit = async () => {
     if (dirty && !(await save())) return;
     call(() => api(`/editorial/${cal.id}/submit`, { method: 'POST' }), 'Calendrier envoyé au client pour validation');
@@ -107,7 +117,12 @@ export default function EditorialCalendar({ d, onDone }: { d: any; onDone: () =>
   };
   const setItem = (k: number, patch: Partial<Item>) => { setItems(items.map((it, i) => (i === k ? { ...it, ...patch } : it))); setDirty(true); };
   const add = (week: number) => { setItems([...items, { week, type: 'conception', theme: '', brief: '', publish_date: '' }]); setDirty(true); };
-  const remove = (k: number) => { setItems(items.filter((_, i) => i !== k)); setDirty(true); };
+  const remove = (k: number) => {
+    const it = items[k];
+    if (it.task_status && it.task_status !== 'a_faire' && !confirm('Ce contenu est déjà commencé par le graphiste : il sort du calendrier mais sa tâche est gardée. Continuer ?')) return;
+    setItems(items.filter((_, i) => i !== k)); setDirty(true);
+  };
+  const [otherMonth, setOtherMonth] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   // Le fichier Excel remplace le contenu affiché ; rien n'est enregistré avant « Enregistrer »
   async function importFile(file?: File | null) {
@@ -115,8 +130,15 @@ export default function EditorialCalendar({ d, onDone }: { d: any; onDone: () =>
     try {
       const { items: rows, skipped } = rowsToItems(await readSheet(file), cal.month);
       if (!rows.length) { toast('Aucun contenu trouvé dans ce fichier : une ligne par contenu (Semaine, Type, Sujet, Consigne, Date)', true); return; }
-      if (items.length && !confirm(`Remplacer les ${items.length} contenus affichés par les ${rows.length} du fichier ?`)) return;
-      setItems(rows); setDirty(true);
+      if (cal.status === 'valide') {
+        // Calendrier validé : le fichier s'ajoute (les tâches existantes ne sont pas touchées)
+        if (!confirm(`Ajouter les ${rows.length} contenus du fichier au calendrier validé ? Leurs tâches seront créées à l’enregistrement.`)) return;
+        setItems([...items, ...rows]);
+      } else {
+        if (items.length && !confirm(`Remplacer les ${items.length} contenus affichés par les ${rows.length} du fichier ?`)) return;
+        setItems(rows);
+      }
+      setDirty(true);
       toast(`${rows.length} contenus importés${skipped ? ` (${skipped} ligne${skipped > 1 ? 's' : ''} vide${skipped > 1 ? 's' : ''} ignorée${skipped > 1 ? 's' : ''})` : ''} : vérifiez puis cliquez « Enregistrer »`);
     } catch (e: any) { toast(e.message || 'Fichier illisible', true); }
     finally { if (fileInput.current) fileInput.current.value = ''; }
@@ -129,7 +151,8 @@ export default function EditorialCalendar({ d, onDone }: { d: any; onDone: () =>
   };
 
   if (!cals) return null;
-  const editable = canEdit && cal && cal.status !== 'valide';
+  // L'équipe garde la main sur tous les calendriers, validés compris (les tâches suivent)
+  const editable = canEdit && cal;
   const missing = [cur, next].filter((m) => !cals.some((c) => c.month === m));
   const counts = TYPES.map(([k, l]) => [l, items.filter((i) => i.type === k).length] as const).filter(([, n]) => n);
 
@@ -152,6 +175,16 @@ export default function EditorialCalendar({ d, onDone }: { d: any; onDone: () =>
           {canEdit && d.status !== 'signe' && missing.map((m) => (
             <button key={m} type="button" className="btn btn-ghost btn-sm" onClick={() => create(m)}>+ Préparer {monthLabel(m)}</button>
           ))}
+          {canEdit && d.status !== 'signe' && (
+            // N'importe quel mois : client arrivé en cours de mois, mois passé à reprendre…
+            <span className="editorial-other">
+              <input className="input" type="month" value={otherMonth} onChange={(e) => setOtherMonth(e.target.value)} aria-label="Autre mois" />
+              <button type="button" className="btn btn-ghost btn-sm" disabled={!otherMonth} onClick={() => {
+                if (cals.some((c) => c.month === otherMonth)) { setMonth(otherMonth); return; }
+                create(otherMonth);
+              }}>{otherMonth && cals.some((c) => c.month === otherMonth) ? 'Ouvrir' : '+ Préparer ce mois'}</button>
+            </span>
+          )}
         </div>
       </div>
 
@@ -187,6 +220,7 @@ export default function EditorialCalendar({ d, onDone }: { d: any; onDone: () =>
                         <select className="select" value={it.week} onChange={(e) => setItem(k, { week: Number(e.target.value) })} aria-label="Semaine">{[1, 2, 3, 4].map((x) => <option key={x} value={x}>S{x}</option>)}</select>
                         <button type="button" className="btn btn-ghost btn-xs" onClick={() => remove(k)} aria-label="Retirer ce contenu">✕</button>
                       </div>
+                      {it.task_status && <small><span className={`badge ${TASK_STATUS[it.task_status]?.[1] || 'neutral'}`}>{TASK_STATUS[it.task_status]?.[0]}</span>{it.assigned_name ? ` · ${it.assigned_name}` : ''}</small>}
                       <input className="input" value={it.theme} placeholder="Sujet (ex. promo de fin d’année)" onChange={(e) => setItem(k, { theme: e.target.value })} />
                       <textarea className="textarea" value={it.brief} placeholder="Consigne pour le graphiste" rows={2} onChange={(e) => setItem(k, { brief: e.target.value })} />
                       <label className="editorial-date"><span>Publication</span><input className="input" type="date" value={it.publish_date} min={from} max={to.slice(0, 8) + '31'} onChange={(e) => setItem(k, { publish_date: e.target.value })} /></label>
@@ -208,9 +242,14 @@ export default function EditorialCalendar({ d, onDone }: { d: any; onDone: () =>
 
           {editable && (
             <div className="editorial-actions">
-              <button type="button" className="btn btn-ghost" disabled={!dirty} onClick={save}>Enregistrer</button>
-              <button type="button" className="btn btn-dark" disabled={!items.length} onClick={submit}>{cal.status === 'a_valider' ? 'Renvoyer au client' : 'Envoyer au client pour validation'}</button>
-              <button type="button" className="btn btn-ok" disabled={!items.length} onClick={() => decide('valider')}>Valider pour le client</button>
+              {cal.status === 'valide' ? <>
+                <small className="editorial-hint">Calendrier validé : un contenu ajouté crée sa tâche, un contenu modifié met sa tâche à jour, un contenu retiré supprime sa tâche si elle n’est pas commencée.</small>
+                <button type="button" className="btn btn-primary" disabled={!dirty} onClick={save}>Enregistrer les changements</button>
+              </> : <>
+                <button type="button" className="btn btn-ghost" disabled={!dirty} onClick={save}>Enregistrer</button>
+                <button type="button" className="btn btn-dark" disabled={!items.length} onClick={submit}>{cal.status === 'a_valider' ? 'Renvoyer au client' : 'Envoyer au client pour validation'}</button>
+                <button type="button" className="btn btn-ok" disabled={!items.length} onClick={() => decide('valider')}>Valider pour le client</button>
+              </>}
             </div>
           )}
           {isClient && cal.status === 'a_valider' && (
