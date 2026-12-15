@@ -612,7 +612,7 @@ router.get('/dashboard', wrap(async (req, res) => {
     return send({ kpis });
   }
   if (u.role === 'recouvrement') {
-    add('Dossiers à encaisser', await count("SELECT COUNT(*) n FROM dossiers WHERE status='signe' AND offer_id IS NOT NULL"), 'confirmez le paiement : la production démarre', 'warn');
+    add('Dossiers à encaisser', await count("SELECT COUNT(*) n FROM dossiers WHERE status='signe' AND (offer_id IS NOT NULL OR EXISTS (SELECT 1 FROM dossier_items i WHERE i.dossier_id=dossiers.id))"), 'confirmez le paiement : la production démarre', 'warn');
     // Échéancier : retards calculés à partir des encaissements réels, et échéances du mois
     const billing = await lateSummary();
     add('Paiements en retard', billing.late_count, billing.late_count ? `${billing.late_amount.toLocaleString('fr-FR')} DA à relancer` : 'aucune échéance passée impayée', billing.late_count ? 'warn' : null, '/dashboard/dossiers?status=retard');

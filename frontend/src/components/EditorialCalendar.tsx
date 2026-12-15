@@ -58,6 +58,8 @@ const STATUS: Record<string, [string, string]> = {
   brouillon: ['En préparation', 'neutral'], a_valider: ['Chez le client', 'warn'], modifier: ['Modification demandée', 'danger'], valide: ['Validé', 'ok'],
 };
 const EDITORS = ['admin', 'community_manager', 'responsable_communication', 'charge_clientele'];
+// Ils ajustent et complètent le calendrier ; retirer, envoyer et valider restent aux EDITORS
+const HELPERS = ['graphiste', 'photographe', 'developpeur', 'media_buyer'];
 const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 const monthLabel = (m: string) => new Date(`${m}-15T12:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
 const dayLabel = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
@@ -130,9 +132,9 @@ export default function EditorialCalendar({ d, onDone }: { d: any; onDone: () =>
     try {
       const { items: rows, skipped } = rowsToItems(await readSheet(file), cal.month);
       if (!rows.length) { toast('Aucun contenu trouvé dans ce fichier : une ligne par contenu (Semaine, Type, Sujet, Consigne, Date)', true); return; }
-      if (cal.status === 'valide') {
+      if (cal.status === 'valide' || helper) {
         // Calendrier validé : le fichier s'ajoute (les tâches existantes ne sont pas touchées)
-        if (!confirm(`Ajouter les ${rows.length} contenus du fichier au calendrier validé ? Leurs tâches seront créées à l’enregistrement.`)) return;
+        if (!confirm(cal.status === 'valide' ? `Ajouter les ${rows.length} contenus du fichier au calendrier validé ? Leurs tâches seront créées à l’enregistrement.` : `Ajouter les ${rows.length} contenus du fichier au calendrier ?`)) return;
         setItems([...items, ...rows]);
       } else {
         if (items.length && !confirm(`Remplacer les ${items.length} contenus affichés par les ${rows.length} du fichier ?`)) return;
@@ -152,7 +154,8 @@ export default function EditorialCalendar({ d, onDone }: { d: any; onDone: () =>
 
   if (!cals) return null;
   // L'équipe garde la main sur tous les calendriers, validés compris (les tâches suivent)
-  const editable = canEdit && cal;
+  const helper = HELPERS.includes(me.role);
+  const editable = (canEdit || helper) && cal;
   const missing = [cur, next].filter((m) => !cals.some((c) => c.month === m));
   const counts = TYPES.map(([k, l]) => [l, items.filter((i) => i.type === k).length] as const).filter(([, n]) => n);
 
@@ -218,7 +221,7 @@ export default function EditorialCalendar({ d, onDone }: { d: any; onDone: () =>
                       <div className="editorial-item-row">
                         <select className="select" value={it.type} onChange={(e) => setItem(k, { type: e.target.value })} aria-label="Type">{TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
                         <select className="select" value={it.week} onChange={(e) => setItem(k, { week: Number(e.target.value) })} aria-label="Semaine">{[1, 2, 3, 4].map((x) => <option key={x} value={x}>S{x}</option>)}</select>
-                        <button type="button" className="btn btn-ghost btn-xs" onClick={() => remove(k)} aria-label="Retirer ce contenu">✕</button>
+                        {(canEdit || !it.id) && <button type="button" className="btn btn-ghost btn-xs" onClick={() => remove(k)} aria-label="Retirer ce contenu">✕</button>}
                       </div>
                       {it.task_status && <small><span className={`badge ${TASK_STATUS[it.task_status]?.[1] || 'neutral'}`}>{TASK_STATUS[it.task_status]?.[0]}</span>{it.assigned_name ? ` · ${it.assigned_name}` : ''}</small>}
                       <input className="input" value={it.theme} placeholder="Sujet (ex. promo de fin d’année)" onChange={(e) => setItem(k, { theme: e.target.value })} />
@@ -242,7 +245,10 @@ export default function EditorialCalendar({ d, onDone }: { d: any; onDone: () =>
 
           {editable && (
             <div className="editorial-actions">
-              {cal.status === 'valide' ? <>
+              {helper && cal.status !== 'valide' ? <>
+                <small className="editorial-hint">Vos changements sont enregistrés dans le calendrier ; le community manager l’envoie ensuite au client.</small>
+                <button type="button" className="btn btn-primary" disabled={!dirty} onClick={save}>Enregistrer les changements</button>
+              </> : cal.status === 'valide' ? <>
                 <small className="editorial-hint">Calendrier validé : un contenu ajouté crée sa tâche, un contenu modifié met sa tâche à jour, un contenu retiré supprime sa tâche si elle n’est pas commencée.</small>
                 <button type="button" className="btn btn-primary" disabled={!dirty} onClick={save}>Enregistrer les changements</button>
               </> : <>

@@ -5,7 +5,9 @@
 // 3. À la validation, chaque contenu devient une tâche pour le graphiste (ou le photographe), avec l'échéance de sa semaine.
 const router = require('express').Router();
 const { q, one } = require('../db');
+const { PRODUCTION, CC_STANDBY } = require('../auth');
 const { notify, notifyRole, ymd, isWorkday, wrap, HttpError } = require('../util');
+const { addReport } = require('./journal');
 const { reopenDossier, logDossier } = require('../flow');
 
 const TYPES = { conception: 'Post', story: 'Story', reel: 'Reel', photo: 'Photo', video: 'Vidéo' };
@@ -47,6 +49,11 @@ async function canSee(user, prospectId) {
 }
 async function canEdit(user, prospectId) {
   return EDITORS.includes(user.role) && (await canSee(user, prospectId));
+}
+// Graphiste, photographe, développeur, media buyer : ils ajustent et complètent le calendrier de leurs clients.
+// Retirer un contenu, l'envoyer au client et le valider restent au community manager et aux responsables.
+async function canAdjust(user, prospectId) {
+  return (EDITORS.includes(user.role) || PRODUCTION.includes(user.role)) && (await canSee(user, prospectId));
 }
 
 async function withItems(c) {
@@ -105,8 +112,15 @@ const cleanItem = (it, month) => ({
 });
 router.put('/:id', wrap(async (req, res) => {
   const c = await getCalendar(req.params.id);
-  if (!(await canEdit(req.user, c.prospect_id))) throw new HttpError(403, 'Accès refusé');
+  if (!(await canAdjust(req.user, c.prospect_id))) throw new HttpError(403, 'Accès refusé');
   const items = (Array.isArray(req.body.items) ? req.body.items : []).slice(0, 300).map((it) => cleanItem(it, c.month));
+  const restricted = !EDITORS.includes(req.user.role);
+  if (restricted) {
+    const ids = (await q('SELECT id FROM editorial_items WHERE calendar_id=?', [c.id])).map((i) => i.id);
+    if (ids.some((id) => !items.some((i) => i.id === id))) throw new HttpError(403, 'Seuls le community manager et les responsables retirent un contenu du calendrier. Rechargez la page si le calendrier vient de changer.');
+  }
+  // Chaque modification apparaît dans le suivi du responsable communication
+  const journal = (what) => addReport({ userId: req.user.id, prospectId: c.prospect_id, kind: 'calendrier', note: `Calendrier de ${monthLabel(c.month)} : ${what}` });
   if (c.status !== 'valide') {
     await q('DELETE FROM editorial_items WHERE calendar_id=?', [c.id]);
     let sort = 0;
@@ -114,6 +128,7 @@ router.put('/:id', wrap(async (req, res) => {
       await q('INSERT INTO editorial_items (calendar_id, week, type, theme, brief, publish_date, sort) VALUES (?,?,?,?,?,?,?)',
         [c.id, it.week, it.type, it.theme, it.brief, it.publish_date, sort++]);
     }
+    await journal(`contenus enregistrés (${items.length})`);
     return res.json(await withItems(await getCalendar(c.id)));
   }
 
@@ -160,6 +175,7 @@ router.put('/:id', wrap(async (req, res) => {
     if (Number(id)) await notify(Number(id), `Calendrier de ${label} modifié pour ${p.name} : ${n} tâche${n > 1 ? 's' : ''} mise${n > 1 ? 's' : ''} à jour ou retirée${n > 1 ? 's' : ''}. Voir « Mes tâches ».`, '/dashboard/taches');
   }
   const parts = [report.added && `${report.added} ajouté(s)`, report.updated && `${report.updated} modifié(s)`, report.removed && `${report.removed} retiré(s)`, report.kept && `${report.kept} retiré(s) du calendrier, tâche déjà commencée gardée`].filter(Boolean);
+  if (parts.length) await journal(parts.join(', '));
   if (parts.length) await logDossier(c.dossier_id, req.user.id, 'creation_en_cours', `Calendrier de ${label} modifié après validation : ${parts.join(', ')}`);
   res.json({ ...(await withItems(await getCalendar(c.id))), report });
 }));
@@ -188,12 +204,16 @@ router.post('/:id/decision', wrap(async (req, res) => {
   if (c.status === 'valide') throw new HttpError(400, 'Calendrier déjà validé');
   if (isClient && c.status !== 'a_valider') throw new HttpError(400, 'Ce calendrier ne vous a pas encore été envoyé');
   const label = monthLabel(c.month);
-  const team = await q("SELECT user_id, role FROM client_assignments WHERE prospect_id=? AND role IN ('community_manager','charge_clientele')", [c.prospect_id]);
+  const team = await q(`SELECT user_id, role FROM client_assignments WHERE prospect_id=? AND role IN (${CC_STANDBY ? "'community_manager'" : "'community_manager','charge_clientele'"})`, [c.prospect_id]);
+  const tell = async (msg) => {
+    await notify(team.map((t) => t.user_id), msg, '/dashboard/dossiers');
+    if (CC_STANDBY) await notifyRole('responsable_communication', msg, '/dashboard/dossiers');
+  };
   if (req.body.decision === 'modifier') {
     const note = String(req.body.note || '').trim().slice(0, 500);
     if (!note) throw new HttpError(400, 'Indiquez ce qu’il faut modifier');
     await q("UPDATE editorial_calendars SET status='modifier', note=? WHERE id=?", [note, c.id]);
-    await notify(team.map((t) => t.user_id), `${c.client_name} demande une modification du calendrier de ${label} : ${note}`, '/dashboard/dossiers');
+    await tell(`${c.client_name} demande une modification du calendrier de ${label} : ${note}`);
     return res.json({ ok: true });
   }
   if (req.body.decision !== 'valider') throw new HttpError(400, 'Décision invalide');
@@ -201,7 +221,7 @@ router.post('/:id/decision', wrap(async (req, res) => {
   await q("UPDATE editorial_calendars SET status='valide', validated_by=?, validated_at=NOW(), note=NULL WHERE id=?", [req.user.id, c.id]);
   await logDossier(c.dossier_id, req.user.id, 'creation_en_cours',
     `Calendrier éditorial de ${label} validé${isClient ? ' par le client' : ' pour le client (accord donné à l’équipe)'} : ${created} tâches créées`);
-  await notify(team.map((t) => t.user_id), `Calendrier de ${label} validé pour ${c.client_name} : ${created} tâches réparties par semaine.`, '/dashboard/dossiers');
+  await tell(`Calendrier de ${label} validé pour ${c.client_name} : ${created} tâches réparties par semaine.`);
   if (!isClient && c.client_user_id) await notify(c.client_user_id, `Votre calendrier éditorial de ${label} est validé : la production démarre.`, '/espace-client/projets');
   res.json({ ok: true, created });
 }));
@@ -252,10 +272,13 @@ async function remindCalendars() {
   const next = ymd(new Date(now.getFullYear(), now.getMonth() + 1, 1)).slice(0, 7);
   const months = now.getDate() >= 22 ? [cur, next] : [cur];
   const rows = await q(
-    `SELECT d.id, d.prospect_id, p.name FROM dossiers d JOIN prospects p ON p.id=d.prospect_id
+    `SELECT d.id, d.prospect_id, p.name, d.launch_date, DATEDIFF(d.launch_date, CURDATE()) AS launch_in FROM dossiers d JOIN prospects p ON p.id=d.prospect_id
      WHERE d.service_type='abonnement' AND d.status IN ('creation_en_cours','livre')`);
   for (const d of rows) {
+    // Lancement demandé plus tard : pas de rappel avant les 10 jours qui précèdent
+    if (d.launch_date && d.launch_in > 10) continue;
     for (const m of months) {
+      if (d.launch_date && m < String(d.launch_date).slice(0, 7)) continue;
       const c = await one('SELECT status FROM editorial_calendars WHERE dossier_id=? AND month=?', [d.id, m]);
       if (c?.status === 'valide' || c?.status === 'a_valider') continue;
       const msg = `Calendrier éditorial de ${monthLabel(m)} à ${c ? 'terminer' : 'préparer'} pour ${d.name}, puis à faire valider par le client.`;

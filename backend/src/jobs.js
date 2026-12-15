@@ -17,6 +17,8 @@ async function daily() {
     await syncInvoices();
     // Calendriers éditoriaux à préparer : rappel au community manager
     await require('./routes/editorial').remindCalendars();
+    // Campagnes à lancer bientôt, à la date demandée par le client
+    await require('./flow').remindLaunches();
     lastDay = today;
   })().finally(() => { running = null; });
   return running;

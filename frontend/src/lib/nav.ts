@@ -38,21 +38,23 @@ const team: NavItem = { href: '/dashboard/collaborateurs', label: 'Collaborateur
 const site: NavItem = { href: '/dashboard/site', label: 'Site web', icon: I.globe };
 const myDossiers: NavItem = { ...dossiers, label: 'Mes dossiers' };
 // Agenda & bilan : tâches, rendez-vous et échéances au même endroit, prévu et réalisé
+const suivi: NavItem = { href: '/dashboard/suivi', label: 'Suivi de l’équipe', icon: I.report };
+const mySuivi: NavItem = { ...suivi, label: 'Ma semaine et rapports' };
 const planning: NavItem = { href: '/dashboard/planning', label: 'Agenda & bilan', icon: I.cal };
 
 export const NAV: Record<string, NavItem[]> = {
-  admin: [dash, planning, univers, reporting, deals, cal, dossiers, clients, tasks, validation, gdTeam, sav, orders, carts, leads, team, usersNav, site],
+  admin: [dash, suivi, planning, univers, reporting, deals, cal, dossiers, clients, tasks, validation, gdTeam, sav, orders, carts, leads, team, usersNav, site],
   responsable_commercial: [dash, planning, univers, reporting, deals, cal, carts, leads, dossiers, sav, orders, team],
   commercial_sedentaire: [dash, planning, leads, univers, reporting, deals, cal, carts, sav, orders, team],
   commercial_terrain: [dash, planning, univers, reporting, deals, cal, carts, team],
-  responsable_communication: [dash, planning, dossiers, clients, tasks, validation, gdTeam, sav, team],
-  responsable_technique: [dash, planning, validation, tasks, dossiers, clients, gdTeam, sav, team],
-  charge_clientele: [dash, planning, dossiers, validation, clients, sav, team],
-  graphiste: [dash, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, { ...validation, label: 'Suivi validation' }, myStats, team],
-  photographe: [dash, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, myStats, team],
-  developpeur: [dash, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, sav, team],
-  media_buyer: [dash, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, team],
-  community_manager: [dash, { ...validation, label: 'À valider et publier' }, planning, dossiers, { ...clients, label: 'Mes clients' }, team],
+  responsable_communication: [dash, suivi, planning, dossiers, clients, tasks, validation, gdTeam, sav, team],
+  responsable_technique: [dash, suivi, planning, validation, tasks, dossiers, clients, gdTeam, sav, team],
+  charge_clientele: [dash, mySuivi, planning, dossiers, validation, clients, sav, team],
+  graphiste: [dash, mySuivi, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, { ...validation, label: 'Suivi validation' }, myStats, team],
+  photographe: [dash, mySuivi, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, myStats, team],
+  developpeur: [dash, mySuivi, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, sav, team],
+  media_buyer: [dash, mySuivi, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, team],
+  community_manager: [dash, mySuivi, { ...validation, label: 'À valider et publier' }, planning, dossiers, { ...clients, label: 'Mes clients' }, team],
   recouvrement: [dash, planning, { ...dossiers, label: 'Dossiers à encaisser' }, orders, sav, team],
 };
 

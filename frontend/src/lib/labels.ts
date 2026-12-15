@@ -1,5 +1,8 @@
 type L = Record<string, [string, string]>; // valeur → [libellé, ton]
 
+// Poste de chargé de clientèle en veille : voir backend/src/auth.js (les deux valeurs vont ensemble)
+export const CC_STANDBY = true;
+
 export const ROLE_LABELS: Record<string, string> = {
   admin: 'Direction (CEO)',
   responsable_commercial: 'Responsable commercial',

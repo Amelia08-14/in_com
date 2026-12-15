@@ -20,15 +20,16 @@ const COLUMNS: Record<string, string[]> = {
 const SUB: Record<string, string> = {
   responsable_technique: 'Validez en interne chaque conception. On ne valide jamais sa propre conception.',
   charge_clientele: 'Présentez les conceptions validées en interne, validez ou demandez une modification avec une note.',
-  client: 'Validez vos contenus ou demandez une modification. Votre chargé de clientèle reste votre interlocuteur.',
-  community_manager: 'Validez le travail des graphistes (à la place du chargé de clientèle), puis publiez les contenus validés.',
+  client: 'Validez vos contenus ou demandez une modification.',
+  responsable_communication: 'Suivez chaque contenu, et validez ou demandez une modification pour le client.',
+  community_manager: 'Validez le travail des graphistes pour le client, puis publiez les contenus validés.',
   graphiste: 'Le statut de chacune de vos conceptions et les notes de modification.',
 };
 
 // Glisser-déposer : chaque passage d'une colonne à une autre correspond à une action, selon le rôle.
 // Vers « Modification demandée », une note est demandée (elle part au créateur).
 type Move = { path: string; body: (note: string) => any; ok: string; note?: boolean };
-const REVIEWERS = ['charge_clientele', 'community_manager', 'client', 'admin'];
+const REVIEWERS = ['charge_clientele', 'responsable_communication', 'community_manager', 'client', 'admin'];
 function moveFor(from: string, to: string, role: string, mine: boolean): Move | null {
   if (from === 'validation_technique' && ['responsable_technique', 'admin'].includes(role) && !mine) {
     if (to === 'validation_client') return { path: 'tech-review', body: () => ({ decision: 'valider' }), ok: 'Validée en interne : envoyée en validation client' };
@@ -71,7 +72,7 @@ export default function Validation() {
 
   return (
     <>
-      <PageHead title={title} sub={`${SUB[me.role] || 'Circuit : responsable technique → chargé de clientèle ou client → publication.'} Glissez une carte vers la colonne suivante quand c’est bon, ou cliquez-la pour l’ouvrir.`} />
+      <PageHead title={title} sub={`${SUB[me.role] || 'Circuit : responsable technique → client → publication.'} Glissez une carte vers la colonne suivante quand c’est bon, ou cliquez-la pour l’ouvrir.`} />
       {rows && rows.length === 0 ? <Empty>Aucun contenu en circuit de validation.</Empty> : (
         <div className="board">
           {cols.map((c) => {

@@ -7,11 +7,12 @@ import { useMe } from '@/lib/me';
 import { TASK_STATUS } from '@/lib/labels';
 import NextStep, { type Step } from '@/components/NextStep';
 import ClientFiles from '@/components/ClientFiles';
+import JournalBox, { MoveModal } from '@/components/Journal';
 
 const ACTION_LABEL: Record<string, string> = {
   generation: 'Tâche générée par le CRM', ouverture: 'Ouverte', creation: 'Conception ajoutée', modification: 'Modification terminée',
   validation_technique: 'Validée en interne', refus_technique: 'Refusée par le responsable technique', refus_cc: 'Modification demandée par le CC',
-  refus_client: 'Modification demandée par le client', refus_cm: 'Modification demandée par le community manager', validation_client: 'Validée', publication: 'Publiée', reattribution: 'Réattribuée', creation_manuelle: 'Créée', lien_corrige: 'Lien corrigé', echeance: 'Échéance modifiée',
+  refus_client: 'Modification demandée par le client', refus_cm: 'Modification demandée par le community manager', refus_com: 'Modification demandée par le responsable communication', validation_client: 'Validée', publication: 'Publiée', reattribution: 'Réattribuée', creation_manuelle: 'Créée', lien_corrige: 'Lien corrigé', echeance: 'Échéance modifiée', deplacement: 'Déplacée', modification_calendrier: 'Modifiée dans le calendrier',
 };
 
 // Prochaine étape de la tâche, dite à la personne qui l'ouvre
@@ -29,8 +30,8 @@ function taskStep(t: any, me: any): Step {
       return me.role === 'responsable_technique' && !mine ? { title: 'Valider en interne', you: 'Ouvrez la version, puis validez ou demandez une modification avec une note précise.', then: 'validé, le contenu part chez le client ; refusé, il revient au créateur.' }
         : { tone: 'wait', title: 'En validation technique', you: 'Le responsable technique vérifie le contenu.' };
     case 'validation_client':
-      return ['client', 'charge_clientele', 'community_manager'].includes(me.role) ? { title: me.role === 'client' ? 'Votre avis' : 'Valider le travail', you: me.role === 'client' ? 'Ouvrez la version, puis validez ou demandez une modification.' : 'Ouvrez la version (montrez-la au client si besoin), puis validez ou demandez une modification avec une note.', then: 'validé, le contenu part en publication ; sinon, il revient au créateur avec la note.' }
-        : { tone: 'wait', title: 'Chez le client', you: 'Le client (ou son chargé de clientèle) valide ou demande une modification.' };
+      return ['client', 'charge_clientele', 'responsable_communication', 'community_manager'].includes(me.role) ? { title: me.role === 'client' ? 'Votre avis' : 'Valider le travail', you: me.role === 'client' ? 'Ouvrez la version, puis validez ou demandez une modification.' : 'Ouvrez la version (montrez-la au client si besoin), puis validez ou demandez une modification avec une note.', then: 'validé, le contenu part en publication ; sinon, il revient au créateur avec la note.' }
+        : { tone: 'wait', title: 'Chez le client', you: 'Le client valide ou demande une modification ; le responsable communication ou le community manager peut le faire pour lui.' };
     case 'validee':
       return me.role === 'community_manager' ? { title: 'Publier', you: 'Programmez ou publiez le contenu, puis cliquez « Marquer comme publiée ».', then: 'quand tout le mois est validé et publié, le dossier passe « Livré ».' }
         : { tone: 'done', title: 'Validée par le client', you: t.type === 'dev' ? 'Livraison faite.' : 'Le community manager la publie.' };
@@ -52,6 +53,7 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
   // Échéance fixée par un responsable
   const canDue = ['admin', 'responsable_technique', 'responsable_communication'].includes(me.role);
   const [due, setDue] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
   const { data: gds } = useData<any[]>(isResp ? '/users?role=graphiste' : null);
   const done = () => { reload(); onDone(); };
   const act = (path: string, body: any, msg: string, close = true) => run(() => api(`/tasks/${id}/${path}`, { body }), msg, () => { done(); if (close) onClose(); });
@@ -83,6 +85,7 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
         ) : <>
           <span style={{ color: 'var(--muted)', fontSize: 13 }}>Échéance {fmtDate(t.due_date)}</span>
           {canDue && !['validee', 'publiee'].includes(t.status) && <button className="link-btn" style={{ fontSize: 13 }} onClick={() => setDue(String(t.due_date).slice(0, 10))}>Modifier</button>}
+          {!canDue && open && (mine || ['community_manager', 'charge_clientele'].includes(me.role)) && <button className="link-btn" style={{ fontSize: 13 }} onClick={() => setMoving(true)}>Déplacer</button>}
         </>}
       </div>
       <NextStep step={taskStep(t, me)} />
@@ -105,6 +108,7 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
           </>}
         </dd></>}
       </dl>
+      {moving && <MoveModal tasks={[t]} onClose={() => setMoving(false)} onDone={done} />}
       {me.role !== 'client' && t.client?.id && <ClientFiles prospectId={t.client.id} title="Charte, logos et documents du client" compact />}
 
       {mine && open && (
@@ -118,6 +122,8 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
         </div>
       )}
 
+      {(mine || canDue || ['community_manager', 'charge_clientele'].includes(me.role)) && <JournalBox task={t} onDone={done} />}
+
       {isResp && !mine && t.status === 'validation_technique' && (
         <div className="card">
           <h2>Validation technique</h2>
@@ -129,7 +135,7 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
         </div>
       )}
 
-      {['charge_clientele', 'community_manager', 'client'].includes(me.role) && t.status === 'validation_client' && (
+      {['charge_clientele', 'responsable_communication', 'community_manager', 'client'].includes(me.role) && t.status === 'validation_client' && (
         <div className="card">
           <h2>Validation {me.role === 'client' ? 'de votre contenu' : 'client'}</h2>
           <label className="field"><span>Note (obligatoire pour une modification)</span><textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} /></label>

@@ -184,7 +184,7 @@ export default function Home() {
             <div className="container">
               <div className="head split" data-reveal>
                 <h2 id="meth-title">Du panier <em>aux résultats.</em></h2>
-                <p className="lead">Que la prestation soit réalisée par nos équipes ou par un partenaire, vous suivez tout depuis le même espace, avec votre chargé de clientèle.</p>
+                <p className="lead">Que la prestation soit réalisée par nos équipes ou par un partenaire, vous suivez tout depuis le même espace, avec votre interlocuteur IN COM.</p>
               </div>
               <div className="journey">
                 <div className="steps-wrap" data-progress>

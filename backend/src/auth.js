@@ -20,6 +20,9 @@ const ROLES = {
 };
 
 const PRODUCTION = ['graphiste', 'photographe', 'developpeur', 'community_manager', 'media_buyer'];
+// Poste de chargé de clientèle en veille : la responsable communication est l'interlocutrice des clients.
+// Aucune étape n'attend ce poste et il n'est plus attribué. Pour le réactiver : false ici et dans frontend/src/lib/labels.ts
+const CC_STANDBY = true;
 const COMMERCIAL = ['responsable_commercial', 'commercial_sedentaire', 'commercial_terrain'];
 
 // Rôle principal + rôles supplémentaires (une même personne peut être graphiste et community manager)
@@ -53,4 +56,4 @@ function allow(...roles) {
   };
 }
 
-module.exports = { sign, auth, allow, rolesOf, ROLES, PRODUCTION, COMMERCIAL };
+module.exports = { sign, auth, allow, rolesOf, ROLES, PRODUCTION, COMMERCIAL, CC_STANDBY };

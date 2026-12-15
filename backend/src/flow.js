@@ -7,6 +7,7 @@ const bcrypt = require('bcryptjs');
 const { q, one } = require('./db');
 const { notify, notifyRole, ymd, HttpError } = require('./util');
 const { sendAccessEmail } = require('./mailer');
+const { CC_STANDBY } = require('./auth');
 
 const OPEN_TASKS = ['a_faire', 'en_cours', 'validation_technique', 'validation_client', 'modification_demandee'];
 const SERVICE_TYPES = ['abonnement', 'graphisme', 'photo_video', 'developpement', 'media_buying', 'evenementiel'];
@@ -83,9 +84,10 @@ async function parseItems(raw) {
 
 // Remplace les services du dossier ; renvoie les lignes nouvelles (pour créer leurs tâches si la production a démarré)
 async function saveItems(dossierId, items) {
-  const before = await q('SELECT label, quantity FROM dossier_items WHERE dossier_id=?', [dossierId]);
-  const pool = before.map((i) => `${i.label}|${i.quantity}`);
-  const added = items.filter((i) => { const k = pool.indexOf(`${i.label}|${i.quantity}`); if (k >= 0) { pool.splice(k, 1); return false; } return true; });
+  // Comparé par nom : changer le nombre ou le prix d'un service ne recrée pas sa tâche
+  const before = await q('SELECT label FROM dossier_items WHERE dossier_id=?', [dossierId]);
+  const pool = before.map((i) => i.label);
+  const added = items.filter((i) => { const k = pool.indexOf(i.label); if (k >= 0) { pool.splice(k, 1); return false; } return true; });
   await q('DELETE FROM dossier_items WHERE dossier_id=?', [dossierId]);
   for (const i of items) {
     await q('INSERT INTO dossier_items (dossier_id, service_id, label, quantity, unit_price, total) VALUES (?,?,?,?,?,?)', [dossierId, i.service_id, i.label, i.quantity, i.unit_price, i.total]);
@@ -247,9 +249,15 @@ async function signClient(prospectId, userId, { documents_url, offer_id, service
   const once = sur ? 0 : services.reduce((s, i) => s + i.total, 0) + extraItems.reduce((s, i) => s + i.total, 0);
   const amount = (offer ? offer.price_month : 0) + once;
 
-  await q("UPDATE prospects SET label='client', documents_url=COALESCE(NULLIF(?, ''), documents_url), offer_id=COALESCE(?, offer_id) WHERE id=?", [docs, offer?.id || null, prospectId]);
+  await q("UPDATE prospects SET label='client', documents_url=COALESCE(NULLIF(?, ''), documents_url), offer_id=COALESCE(?, offer_id) WHERE id=?", [docs, type === 'abonnement' ? offer?.id || null : null, prospectId]);
   const title = `${p.name} · ${offer ? `Formule ${offer.name}` : 'Formule sur mesure'}`;
-  const existing = await one("SELECT id FROM dossiers WHERE prospect_id=? AND status='signe' ORDER BY id DESC LIMIT 1", [prospectId]);
+  // Même commande signée une seconde fois (même n° de contrat, ou même type de prestation) : on complète son dossier.
+  // Une autre commande pas encore payée (un logo, puis un abonnement) garde le sien : rien ne se cumule.
+  const wantedNo = parseInt(contract_no, 10) || 0;
+  const existing = await one(
+    `SELECT id FROM dossiers d WHERE prospect_id=? AND status='signe' AND (COALESCE(contract_no, -1)=?
+       OR (NOT (offer_id IS NULL AND EXISTS (SELECT 1 FROM dossier_items i WHERE i.dossier_id=d.id)) AND (? IS NULL OR offer_id IS NULL OR service_type=?)))
+     ORDER BY COALESCE(contract_no, -1)=? DESC, id DESC LIMIT 1`, [prospectId, wantedNo, given, given, wantedNo]);
   let dossierId;
   if (existing) {
     dossierId = existing.id;
@@ -272,7 +280,7 @@ async function signClient(prospectId, userId, { documents_url, offer_id, service
     const saved = await saveCustomOffer({ id: dossierId }, custom);
     customAmount = saved.price + saved.once;
     await q('UPDATE dossiers SET offer_id=?, amount=? WHERE id=?', [saved.offerId, customAmount, dossierId]);
-    await q('UPDATE prospects SET offer_id=? WHERE id=?', [saved.offerId, prospectId]);
+    if (type === 'abonnement') await q('UPDATE prospects SET offer_id=? WHERE id=?', [saved.offerId, prospectId]);
   }
   // Services ponctuels du devis (avec une formule du catalogue) : ils deviennent des tâches au paiement
   for (const s of sur ? [] : services) {
@@ -322,7 +330,7 @@ function serviceJob(label) {
   return { role: 'graphiste', type: 'conception' };
 }
 
-async function createServiceTask({ prospectId, dossierId, label, quantity = 1, byUserId = null, origin = 'Service' }) {
+async function createServiceTask({ prospectId, dossierId, label, quantity = 1, byUserId = null, origin = 'Service', due = null }) {
   const job = serviceJob(label);
   const p = await one('SELECT name FROM prospects WHERE id=?', [prospectId]);
   let who = await one(
@@ -341,7 +349,7 @@ async function createServiceTask({ prospectId, dossierId, label, quantity = 1, b
   const theme = `${quantity > 1 ? `${quantity} × ` : ''}${label} · ${p?.name}`.slice(0, 200);
   const r = await q(
     `INSERT INTO tasks (prospect_id, dossier_id, assigned_to, type, theme, brief, priority, due_date) VALUES (?,?,?,?,?,?,1,?)`,
-    [prospectId, dossierId || null, who.id, job.type, theme, `${origin} payé par le client. Réalisez-le puis déposez le lien : il part en validation.`, ymd()]);
+    [prospectId, dossierId || null, who.id, job.type, theme, `${origin} payé par le client. Réalisez-le puis déposez le lien : il part en validation.`, due && due > ymd() ? due : ymd()]);
   await q("INSERT INTO task_history (task_id, user_id, action, status, note) VALUES (?,?, 'creation_manuelle', 'a_faire', ?)", [r.insertId, byUserId, origin]);
   await notify(who.id, `Nouvelle tâche (${p?.name}) : ${theme}. Réalisez-la puis déposez le lien dans Mes tâches.`, '/dashboard/taches');
   return r.insertId;
@@ -353,9 +361,26 @@ async function reopenDossier(dossierId, note) {
   if (r.affectedRows) await logDossier(dossierId, null, 'creation_en_cours', note);
 }
 
+// ───────── Lancement à une date choisie par le client ─────────
+// Rappels au responsable communication, à la direction et au community manager : 7, 3 et 1 jours avant, puis le jour même.
+async function remindLaunches(today = ymd()) {
+  const rows = await q(
+    `SELECT d.id, d.prospect_id, d.title, d.launch_date, d.status, d.payment_status, DATEDIFF(d.launch_date, ?) AS days FROM dossiers d
+     WHERE d.launch_date IS NOT NULL AND DATEDIFF(d.launch_date, ?) IN (7,3,1,0)`, [today, today]);
+  for (const d of rows) {
+    const when = d.days === 0 ? 'aujourd’hui' : d.days === 1 ? 'demain' : `dans ${d.days} jours`;
+    const msg = `Lancement ${when} (${String(d.launch_date).slice(0, 10).split('-').reverse().join('/')}) : ${d.title}.${d.payment_status === 'paye' ? ' Vérifiez que tout est prêt.' : ' Attention, le paiement n’est pas encore confirmé.'}`;
+    if (await one('SELECT id FROM notifications WHERE message=? LIMIT 1', [msg])) continue;
+    const cms = await q("SELECT user_id FROM client_assignments WHERE prospect_id=? AND role='community_manager'", [d.prospect_id]);
+    const bosses = await q("SELECT id FROM users WHERE active=1 AND (role IN ('responsable_communication','admin') OR FIND_IN_SET('responsable_communication', extra_roles))");
+    await notify([...bosses.map((u) => u.id), ...cms.map((c) => c.user_id)], msg, '/dashboard/dossiers');
+  }
+}
+
 // ───────── 4. Livraison automatique ─────────
 // Abonnement : livré quand les quotas du mois sont produits, validés par le client et publiés.
-// Autres prestations : livré quand toutes les tâches du dossier sont validées (et publiées s'il y a un community manager).
+// Autres prestations (logo, site, shooting…) : livré quand toutes les tâches du dossier sont validées.
+// Chaque dossier ne compte que ses propres tâches : deux prestations d'un même client ne se mélangent pas.
 async function checkDelivery(dossierId) {
   const d = await one(
     `SELECT d.*, p.name AS client_name, p.client_user_id, o.posts_month, o.stories_month, o.reels_month
@@ -364,15 +389,15 @@ async function checkDelivery(dossierId) {
   const monthly = d.service_type === 'abonnement';
   const hasCm = await one("SELECT 1 AS x FROM client_assignments WHERE prospect_id=? AND role='community_manager'", [d.prospect_id]);
   const scope = monthly
-    ? "AND DATE_FORMAT(t.due_date,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m')"
+    ? "AND DATE_FORMAT(t.due_date,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m') AND (t.dossier_id=? OR t.dossier_id IS NULL)"
     : 'AND (t.dossier_id=? OR (t.dossier_id IS NULL AND t.created_at>=?))';
   const s = await one(
     `SELECT COUNT(*) total, SUM(t.status IN (?)) open, SUM(t.status='validee' AND t.type<>'dev') to_publish,
        SUM(t.type='conception') posts, SUM(t.type='story') stories, SUM(t.type='reel') reels
      FROM tasks t WHERE t.prospect_id=? ${scope}`,
-    monthly ? [OPEN_TASKS, d.prospect_id] : [OPEN_TASKS, d.prospect_id, d.id, d.created_at]);
+    monthly ? [OPEN_TASKS, d.prospect_id, d.id] : [OPEN_TASKS, d.prospect_id, d.id, d.created_at]);
   if (!Number(s.total) || Number(s.open) > 0) return false;
-  if (hasCm && Number(s.to_publish) > 0) return false;
+  if (monthly && hasCm && Number(s.to_publish) > 0) return false;
   if (monthly) {
     // Abonnement : le mois est livré quand tout le calendrier éditorial validé est produit ;
     // sans calendrier validé pour le mois, rien n'est livré
@@ -398,7 +423,9 @@ async function checkDelivery(dossierId) {
       ? `Mois livré pour ${d.client_name} : appelez le client pour son avis et préparez le renouvellement de la formule.`
       : `Projet livré pour ${d.client_name} : appelez le client pour son avis et proposez-lui un extra ou un abonnement.`, '/dashboard/dossiers');
   }
-  if (d.cc_id) await notify(d.cc_id, `${d.client_name} : ${monthly ? `production de ${month}` : 'projet'} livré, dossier passé en Livré.`, '/dashboard/dossiers');
+  const delivered = `${d.client_name} : ${monthly ? `production de ${month}` : 'projet'} livré, dossier passé en Livré.`;
+  if (CC_STANDBY) await notifyRole('responsable_communication', delivered, '/dashboard/dossiers');
+  else if (d.cc_id) await notify(d.cc_id, delivered, '/dashboard/dossiers');
   return true;
 }
 
@@ -429,5 +456,5 @@ async function adminDocsState(prospectId) {
 module.exports = {
   ADMIN_DOCS, requiredDocs, adminDocsState,
   OPEN_TASKS, SERVICE_TYPES, fmt, nextContractNo, setContractNo, ensureClientAccount, changeClientEmail, saveCustomOffer, hasCustom, parseItems, saveItems, pickCommercial, newLead, markLeadHandled, cartStep, logDossier,
-  signClient, serviceJob, createServiceTask, reopenDossier, checkDelivery, checkDeliveryForProspect,
+  remindLaunches, signClient, serviceJob, createServiceTask, reopenDossier, checkDelivery, checkDeliveryForProspect,
 };

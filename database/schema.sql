@@ -3,7 +3,7 @@
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
-DROP TABLE IF EXISTS editorial_items, editorial_calendars, client_files, dossier_invoices, dossier_payments, dossier_items, cart_events, cart_items, carts, notifications, contact_requests, orders, services, tickets,
+DROP TABLE IF EXISTS team_reports, editorial_items, editorial_calendars, client_files, dossier_invoices, dossier_payments, dossier_items, cart_events, cart_items, carts, notifications, contact_requests, orders, services, tickets,
   task_history, task_versions, tasks, client_assignments, dossier_history, dossiers,
   deal_history, deals, reports, prospects, offers, user_sectors, sectors, users;
 
@@ -176,6 +176,7 @@ CREATE TABLE dossiers (
   payment_plan VARCHAR(10) NULL,           -- complet, mensuel, acompte
   amount INT DEFAULT 0,
   engagement_months TINYINT NULL,          -- période d'engagement de la formule signée
+  launch_date DATE NULL,                   -- lancement souhaité par le client (rappels J-7, J-3, J-1 et jour J)
   payment_confirmed_at DATETIME NULL,
   validated_at DATETIME NULL,              -- validé par le client, en attente de publication CM
   next_followup DATE NULL,
@@ -320,6 +321,7 @@ CREATE TABLE tasks (
   priority TINYINT NOT NULL DEFAULT 2,
   due_date DATE NOT NULL,
   status ENUM('a_faire','en_cours','validation_technique','validation_client','modification_demandee','validee','publiee') NOT NULL DEFAULT 'a_faire',
+  progress TINYINT NOT NULL DEFAULT 0,     -- avancement déclaré par l'intervenant, en %
   modif_count INT NOT NULL DEFAULT 0,
   reassigned_from INT NULL,
   last_note VARCHAR(500),
@@ -476,6 +478,25 @@ CREATE TABLE cart_events (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (cart_id) REFERENCES carts(id) ON DELETE CASCADE,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+);
+
+-- Journal de l'équipe communication : déplacements avec raison, avancement, échanges client, rapport du jour
+CREATE TABLE team_reports (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NULL,
+  prospect_id INT NULL,
+  task_id INT NULL,
+  kind VARCHAR(12) NOT NULL,                -- deplacement, avancement, echange, journee, calendrier
+  channel VARCHAR(12) NULL,                 -- échange client : appel, whatsapp, email, reunion, autre
+  progress TINYINT NULL,                    -- avancement de la tâche, en %
+  from_date DATE NULL,                      -- déplacement : ancienne et nouvelle date
+  to_date DATE NULL,
+  note VARCHAR(1000) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX (created_at), INDEX (user_id, created_at), INDEX (prospect_id),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+  FOREIGN KEY (prospect_id) REFERENCES prospects(id) ON DELETE CASCADE,
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE SET NULL
 );
 
 SET FOREIGN_KEY_CHECKS = 1;

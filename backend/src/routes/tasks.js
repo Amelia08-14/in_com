@@ -2,7 +2,7 @@
 // Chaque refus (technique ou client) renvoie la tâche dans la partie Modification du GD.
 const router = require('express').Router();
 const { q, one } = require('../db');
-const { allow } = require('../auth');
+const { allow, CC_STANDBY } = require('../auth');
 const { notify, notifyRole, ymd, wrap, HttpError } = require('../util');
 const { cartStep, createServiceTask, checkDeliveryForProspect, fmt } = require('../flow');
 
@@ -50,12 +50,15 @@ async function launchProduction(dossierId, byUserId) {
      FROM dossiers d JOIN prospects p ON p.id=d.prospect_id WHERE d.id=?`, [dossierId]);
   if (!d) throw new HttpError(404, 'Dossier introuvable');
   // La formule du dossier fixe les quotas de production du client
-  if (d.offer_id && d.offer_id !== d.p_offer) await q('UPDATE prospects SET offer_id=? WHERE id=?', [d.offer_id, d.prospect_id]);
-  const offer = await one('SELECT * FROM offers WHERE id=?', [d.offer_id || d.p_offer]);
+  // (un achat ponctuel — logo, site… — ne remplace jamais la formule de l'abonnement)
+  const monthly = d.service_type === 'abonnement';
+  if (monthly && d.offer_id && d.offer_id !== d.p_offer) await q('UPDATE prospects SET offer_id=? WHERE id=?', [d.offer_id, d.prospect_id]);
+  const offer = await one('SELECT * FROM offers WHERE id=?', [d.offer_id || (monthly ? d.p_offer : null)]);
   const team = await q('SELECT user_id, role FROM client_assignments WHERE prospect_id=?', [d.prospect_id]);
   const added = [];
   const missing = [];
-  for (const role of TEAM_BY_SERVICE[d.service_type] || ['charge_clientele']) {
+  const needed = (TEAM_BY_SERVICE[d.service_type] || ['charge_clientele']).filter((r) => !(CC_STANDBY && r === 'charge_clientele'));
+  for (const role of needed) {
     if (team.some((t) => t.role === role)) continue;
     const u = await leastLoaded(role);
     if (!u) { missing.push(ROLE_NAME[role] || role); continue; }
@@ -72,9 +75,11 @@ async function launchProduction(dossierId, byUserId) {
   if (starting) {
     // Services ponctuels du devis ou de la formule sur mesure : une tâche chacun
     for (const it of await q('SELECT label, quantity FROM dossier_items WHERE dossier_id=?', [d.id])) {
-      if (await createServiceTask({ prospectId: d.prospect_id, dossierId: d.id, label: it.label, quantity: it.quantity, byUserId, origin: 'Service du dossier' })) created++;
+      if (await createServiceTask({ prospectId: d.prospect_id, dossierId: d.id, label: it.label, quantity: it.quantity, byUserId, origin: 'Service du dossier', due: d.launch_date && String(d.launch_date).slice(0, 10) })) created++;
     }
     await cartStep(d.id, 'en_production', 'Paiement reçu : la production a démarré');
+    // Pour information : elle est l'interlocutrice du client, rien n'est bloqué si elle n'intervient pas
+    if (CC_STANDBY) await notifyRole('responsable_communication', `Nouveau client en production : ${d.client_name}. C’est vous qui suivez ce client.`, '/dashboard/dossiers');
     // Abonnement : le community manager déjà en place prépare le calendrier éditorial (un nouveau CM l'apprend ci-dessous)
     if (d.service_type === 'abonnement') {
       const cms = await q("SELECT user_id FROM client_assignments WHERE prospect_id=? AND role='community_manager'", [d.prospect_id]);
@@ -103,7 +108,7 @@ async function launchProduction(dossierId, byUserId) {
   if (missing.length) {
     await notifyRole(['responsable_communication', 'admin'], `Production de ${d.client_name} : aucun ${missing.join(', ')} disponible, attribuez-le dans le dossier`, '/dashboard/dossiers');
   }
-  if (!offer && (TEAM_BY_SERVICE[d.service_type] || []).includes('graphiste')) {
+  if (!offer && monthly) {
     await notifyRole(['responsable_communication', 'admin'], `Production de ${d.client_name} : aucune formule choisie, les tâches ne peuvent pas être réparties`, '/dashboard/dossiers');
   }
   return { added, missing, created };
@@ -213,6 +218,7 @@ router.post('/due', allow('responsable_technique', 'responsable_communication'),
   const changed = rows.filter((t) => String(t.due_date).slice(0, 10) !== due);
   for (const t of changed) {
     await q('UPDATE tasks SET due_date=? WHERE id=?', [due, t.id]);
+    await q("INSERT INTO team_reports (user_id, prospect_id, task_id, kind, from_date, to_date, note) SELECT ?, prospect_id, id, 'deplacement', ?, ?, 'Échéance fixée par un responsable' FROM tasks WHERE id=?", [req.user.id, String(t.due_date).slice(0, 10), due, t.id]);
     await log(t.id, req.user.id, 'echeance', null, `Échéance : ${String(t.due_date).slice(0, 10).split('-').reverse().join('/')} → ${due.split('-').reverse().join('/')}`);
   }
   const label = due.split('-').reverse().join('/');
@@ -297,7 +303,13 @@ router.post('/:id/tech-review', allow('responsable_technique'), wrap(async (req,
     await q("UPDATE tasks SET status='validation_client' WHERE id=?", [t.id]);
     await log(t.id, req.user.id, 'validation_technique', 'validation_client', req.body.note);
     const ccs = await q("SELECT user_id FROM client_assignments WHERE prospect_id=? AND role='charge_clientele'", [t.prospect_id]);
-    if (ccs.length) {
+    if (CC_STANDBY) {
+      // La responsable communication et le community manager du client peuvent tous deux valider pour lui
+      const cms = await q("SELECT user_id FROM client_assignments WHERE prospect_id=? AND role='community_manager'", [t.prospect_id]);
+      const msg = `À valider : ${t.theme || t.client_name}, validé en interne. Validez-le pour le client ou demandez une modification.`;
+      await notify(cms.map((c) => c.user_id), msg, '/dashboard/validation');
+      await notifyRole('responsable_communication', msg, '/dashboard/validation');
+    } else if (ccs.length) {
       await notify(ccs.map((c) => c.user_id), `À faire valider par le client : ${t.theme || t.client_name}. Relancez-le s'il n'a pas répondu sous 48 h.`, '/dashboard/validation');
     } else {
       // Pas de chargé de clientèle : le community manager du client valide (ou fait valider) le travail
@@ -311,8 +323,8 @@ router.post('/:id/tech-review', allow('responsable_technique'), wrap(async (req,
   res.json({ ok: true });
 }));
 
-// CC ou client : validation finale
-router.post('/:id/client-review', allow('charge_clientele', 'community_manager', 'client'), wrap(async (req, res) => {
+// Client, ou pour lui : responsable communication, community manager, chargé de clientèle
+router.post('/:id/client-review', allow('charge_clientele', 'responsable_communication', 'community_manager', 'client'), wrap(async (req, res) => {
   const t = await getTask(req.params.id);
   if (t.status !== 'validation_client') throw new HttpError(400, 'Pas en validation client');
   if (req.user.role === 'client' && t.client_user_id !== req.user.id) throw new HttpError(403, 'Accès refusé');
@@ -324,7 +336,7 @@ router.post('/:id/client-review', allow('charge_clientele', 'community_manager',
     if (t.type !== 'dev') await notify(cms.map((c) => c.user_id), `À publier : ${t.theme || t.client_name}, validé par le client. Publiez-le puis marquez-le publié.`, '/dashboard/validation');
     await checkDeliveryForProspect(t.prospect_id);
   } else {
-    await sendToModification(t, req.user.id, req.body.note, { client: 'client', community_manager: 'cm' }[req.user.role] || 'cc');
+    await sendToModification(t, req.user.id, req.body.note, { client: 'client', community_manager: 'cm', responsable_communication: 'com' }[req.user.role] || 'cc');
   }
   res.json({ ok: true });
 }));
