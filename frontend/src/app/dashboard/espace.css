@@ -731,6 +731,9 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
 .presta-links { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .presta-links small { color: var(--muted); }
 .split-line { display: flex; gap: 8px; align-items: center; font-size: 14px; padding: 4px 0; }
+.dup-alert { display: grid; gap: 8px; padding: 12px 14px; border-radius: 12px; background: var(--warn-soft); font-size: 14px; }
+.dup-alert > b { color: var(--warn); }
+.dup-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .split-preview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px; }
 .split-preview > div { display: grid; gap: 2px; padding: 10px 12px; border-radius: 10px; background: var(--info-soft); font-size: 14px; }
 

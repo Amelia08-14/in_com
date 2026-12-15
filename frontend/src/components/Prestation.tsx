@@ -28,18 +28,21 @@ export function AddPrestation({ client, onClose, onDone }: { client?: { id: numb
   const [mode, setMode] = useState('bureau');
   const [busy, setBusy] = useState(false);
   const abo = kind === 'abonnement';
+  const { data: found } = useData<any[]>(abo && prospect ? `/dossiers/abonnements-en-cours?prospect_id=${prospect}` : null);
+  const running = abo && prospect ? found || [] : [];
+  const [second, setSecond] = useState(false);
   const monthly = offerId === 'custom' ? Number(custom.price_month) || 0 : Number(offers?.find((o) => String(o.id) === offerId)?.price_month) || 0;
   const total = abo ? monthly * months + (offerId === 'custom' ? lineTotal(custom.items) : 0) : lineTotal(lines);
   const due = plan === 'complet' ? total : plan === 'mensuel' ? monthly : Number(amount) || 0;
   const plans: [string, string][] = [['', 'Pas encore payé'], ['complet', 'Tout payé'], ...(abo && months > 1 ? [['mensuel', 'Premier mois payé'] as [string, string]] : []), ['acompte', 'Une partie payée']];
-  const ready = !!prospect && total > 0 && (!plan || (due > 0 && due <= total)) && (abo ? !!offerId : lines.every((l) => l.label.trim()));
+  const ready = !!prospect && (!running.length || second) && total > 0 && (!plan || (due > 0 && due <= total)) && (abo ? !!offerId : lines.every((l) => l.label.trim()));
   const pickKind = (k: 'service' | 'abonnement') => { setKind(k); setPlan(''); };
   async function save() {
     setBusy(true);
     try {
       const r = await api('/dossiers/prestation', { body: {
         prospect_id: prospect, kind, launch_date: launch || null,
-        ...(abo ? { offer_id: offerId, engagement_months: months, ...(offerId === 'custom' ? { custom } : {}) } : { service_type: type, items: lines }),
+        ...(abo ? { offer_id: offerId, engagement_months: months, second_subscription: second, ...(offerId === 'custom' ? { custom } : {}) } : { service_type: type, items: lines }),
         pay: plan ? { plan, amount: due, payment_mode: mode } : null,
       } });
       toast(`Prestation ajoutée · contrat N° ${r.contract_no}${plan ? ' · paiement enregistré' : ' · à encaisser'}`);
@@ -49,11 +52,20 @@ export function AddPrestation({ client, onClose, onDone }: { client?: { id: numb
   return (
     <Modal title={client ? `Nouvelle prestation · ${client.name}` : 'Nouvelle prestation'} onClose={onClose} wide
       footer={<><button className="btn btn-ghost" onClick={onClose}>Annuler</button><button className="btn btn-primary" disabled={!ready || busy} onClick={save}>Ajouter</button></>}>
-      {!client && <label className="field"><span>Client</span><select className="select" value={prospect} onChange={(e) => setProspect(e.target.value)}><option value="">Choisir…</option>{clients?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
+      {!client && <label className="field"><span>Client</span><select className="select" value={prospect} onChange={(e) => { setProspect(e.target.value); setSecond(false); }}><option value="">Choisir…</option>{clients?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
       <div className="plan-choice" role="radiogroup" aria-label="Type de prestation">
         <button type="button" role="radio" aria-checked={!abo} className={abo ? '' : 'on'} onClick={() => pickKind('service')}><b>Service ponctuel</b><small>Logo, site, shooting, reel…</small></button>
         <button type="button" role="radio" aria-checked={abo} className={abo ? 'on' : ''} onClick={() => pickKind('abonnement')}><b>Abonnement</b><small>Une offre chaque mois</small></button>
       </div>
+      {running.length > 0 && <div className="dup-alert" role="alert">
+        <b>Ce client a déjà un abonnement en cours</b>
+        {running.map((r) => <div key={r.id} className="dup-line">
+          <span>{r.contract_no ? `N° ${r.contract_no} · ` : ''}{r.offer || r.title}{r.engagement_months ? ` · ${r.engagement_months} mois` : ''}{r.engagement_end ? ` · jusqu’au ${fmtDate(r.engagement_end)}` : ''}</span>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { onClose(); onDone(r.id); }}>Ouvrir ce dossier</button>
+        </div>)}
+        <small>{running.some((r) => r.mixed) ? 'Il est mélangé à un service : utilisez « Séparer » dans ce dossier, sans recréer l’abonnement.' : 'Pour un paiement, une date de lancement ou une correction, modifiez ce dossier. En créer un autre ferait payer le client deux fois.'}</small>
+        <label className="split-line"><input type="checkbox" checked={second} onChange={(e) => setSecond(e.target.checked)} /> C’est bien un deuxième abonnement, en plus du premier</label>
+      </div>}
       {abo ? <>
         <div className="grid-2">
           <label className="field"><span>Offre</span><select className="select" value={offerId} onChange={(e) => setOfferId(e.target.value)}>

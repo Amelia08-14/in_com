@@ -120,6 +120,10 @@ router.get('/export', allow('responsable_communication', 'responsable_commercial
   res.send(`\uFEFF${lines.join('\r\n')}`);
 }));
 
+router.get('/abonnements-en-cours', allow(...EDITORS), wrap(async (req, res) => {
+  res.json(await runningSubscriptions(Number(req.query.prospect_id) || 0));
+}));
+
 router.get('/:id', wrap(async (req, res) => {
   const d = await getDossier(req.params.id);
   const u = req.user;
@@ -390,11 +394,27 @@ router.post('/:id/confirm-payment', allow(...CASHIERS), wrap(async (req, res) =>
 // Un achat = un dossier : son contrat, ses échéances, ses encaissements et ses tâches. Rien ne se cumule avec
 // les prestations déjà en cours du client. Deux cas : service(s) ponctuel(s), ou abonnement.
 const ONE_OFF = ['graphisme', 'photo_video', 'developpement', 'media_buying', 'evenementiel'];
+// Abonnements encore en cours d'un client (contrat non annulé, engagement pas terminé), même mélangés à un service
+async function runningSubscriptions(prospectId) {
+  const rows = await q(
+    `SELECT d.title, d.service_type, o.name AS offer, ${MONEY}, ${BILLING_COLS}
+     FROM dossiers d LEFT JOIN offers o ON o.id=d.offer_id
+     WHERE d.prospect_id=? AND d.status<>'annule' AND (d.service_type='abonnement' OR o.price_month>0) ORDER BY d.id`, [prospectId]);
+  return rows.map((r) => ({ r, b: billing(r) }))
+    .filter(({ r, b }) => !b.engagement_over && !(r.dossier_status === 'livre' && !b.engagement_end))
+    .map(({ r, b }) => ({ id: r.id, contract_no: r.contract_no, title: r.title, offer: r.offer, engagement_months: r.engagement_months, engagement_end: b.engagement_end, mixed: Number(r.items_total) > 0 }));
+}
+
 router.post('/prestation', allow(...EDITORS), wrap(async (req, res) => {
   const b = req.body || {};
   const p = await one('SELECT id, name FROM prospects WHERE id=?', [b.prospect_id]);
   if (!p) throw new HttpError(400, 'Choisissez le client');
   const abo = b.kind === 'abonnement';
+  // Deuxième abonnement : seulement s'il est voulu, sinon mensualités et encaissements sont comptés deux fois
+  if (abo && b.second_subscription !== true) {
+    const running = await runningSubscriptions(p.id);
+    if (running.length) throw new HttpError(409, `${p.name} a déjà un abonnement en cours (${running.map((r) => (r.contract_no ? `contrat N° ${r.contract_no}` : r.title)).join(', ')}). Ouvrez ce dossier, ou confirmez que c’est bien un deuxième abonnement.`);
+  }
   const items = await parseItems(b.items);
   let offer = null;
   let sur = null;
