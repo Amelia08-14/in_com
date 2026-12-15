@@ -440,15 +440,15 @@ const VALIDATED_AT = "COALESCE((SELECT MAX(h.created_at) FROM task_history h WHE
 const VALIDATED = (period, user = false) => `SELECT COUNT(*) n FROM tasks t
   WHERE t.status IN ('validee','publiee') AND ${period(VALIDATED_AT)}${user ? ' AND t.assigned_to=?' : ''}`;
 const THIS_MONTH = (col) => `${col} >= DATE_FORMAT(CURDATE(), '%Y-%m-01')`;
-const LATE_TASKS = "t.due_date<CURDATE() AND t.status IN ('a_faire','en_cours','modification_demandee')";
+const LATE_TASKS = "t.paused=0 AND t.due_date<CURDATE() AND t.status IN ('a_faire','en_cours','modification_demandee')";
 
 // Charge de chaque collaborateur de la production : à faire aujourd'hui, en retard, en validation, validées sur la période
 async function productionLoad(days = 30, range = null) {
   return q(
     `SELECT u.id, u.name, u.role,
-       SUM(t.due_date=CURDATE() AND t.status IN ('a_faire','en_cours','modification_demandee')) today,
+       SUM(t.paused=0 AND t.due_date=CURDATE() AND t.status IN ('a_faire','en_cours','modification_demandee')) today,
        SUM(${LATE_TASKS}) late,
-       SUM(t.status IN ('validation_technique','validation_client')) in_review,
+       SUM(t.paused=0 AND t.status IN ('validation_technique','validation_client')) in_review,
        SUM(t.status IN ('validee','publiee') AND ${range ? range(VALIDATED_AT) : `${VALIDATED_AT} >= CURDATE() - INTERVAL ${days - 1} DAY`}) done
      FROM users u LEFT JOIN tasks t ON t.assigned_to=u.id
      WHERE u.active=1 AND (u.role IN ('graphiste','community_manager','photographe','developpeur','media_buyer')
@@ -521,10 +521,11 @@ router.get('/dashboard', wrap(async (req, res) => {
     const todo = [
       { label: 'Deals à attribuer', n: await count("SELECT COUNT(*) n FROM deals WHERE status='a_attribuer'"), link: '/dashboard/deals?status=a_attribuer' },
       { label: 'Paniers et devis à traiter', n: await count("SELECT COUNT(*) n FROM carts WHERE status='recue'"), link: '/dashboard/paniers' },
-      { label: 'Paiements en attente', n: await count("SELECT COUNT(*) n FROM dossiers WHERE payment_status='en_attente'"), link: '/dashboard/dossiers' },
+      { label: 'Paiements en attente', n: await count("SELECT COUNT(*) n FROM dossiers WHERE payment_status='en_attente' AND status<>'annule'"), link: '/dashboard/dossiers' },
       { label: 'Paiements en retard', n: billing.late_count, link: '/dashboard/dossiers?status=retard', level: 'critical' },
+      { label: 'Clients suspendus', n: await count('SELECT COUNT(*) n FROM prospects WHERE suspended_at IS NOT NULL'), link: '/dashboard/dossiers?status=suspendu', level: 'critical' },
       { label: 'Tâches en retard', n: await count(`SELECT COUNT(*) n FROM tasks t WHERE ${LATE_TASKS}`), link: '/dashboard/planning' },
-      { label: 'À valider avant le client', n: await count("SELECT COUNT(*) n FROM tasks WHERE status='validation_technique'"), link: '/dashboard/validation' },
+      { label: 'À valider avant le client', n: await count("SELECT COUNT(*) n FROM tasks WHERE paused=0 AND status='validation_technique'"), link: '/dashboard/validation' },
       { label: 'Tickets SAV ouverts', n: await count("SELECT COUNT(*) n FROM tickets WHERE status<>'resolu'"), link: '/dashboard/sav' },
     ];
     const pipe = await q('SELECT status, COUNT(*) n FROM dossiers GROUP BY status');
@@ -565,12 +566,14 @@ router.get('/dashboard', wrap(async (req, res) => {
     const pipe = await q('SELECT status, COUNT(*) n FROM dossiers GROUP BY status');
     const by = Object.fromEntries(pipe.map((r) => [r.status, Number(r.n)]));
     const billing = await lateSummary();
-    add('À valider avant le client', await count("SELECT COUNT(*) n FROM tasks WHERE status='validation_technique'"), 'validation interne', 'accent', '/dashboard/validation');
+    add('À valider avant le client', await count("SELECT COUNT(*) n FROM tasks WHERE paused=0 AND status='validation_technique'"), 'validation interne', 'accent', '/dashboard/validation');
     add('Tâches en retard', await count(`SELECT COUNT(*) n FROM tasks t WHERE ${LATE_TASKS}`), 'échéance dépassée, pas encore rendues', 'warn', '/dashboard/planning');
-    add('Chez le client', await count("SELECT COUNT(*) n FROM tasks WHERE status='validation_client'"), 'relance sous 48 h', null, '/dashboard/validation');
+    add('Chez le client', await count("SELECT COUNT(*) n FROM tasks WHERE paused=0 AND status='validation_client'"), 'relance sous 48 h', null, '/dashboard/validation');
     add('Validées ce mois', await count(VALIDATED(THIS_MONTH)), 'par le client ou pour lui', null, '/dashboard/planning');
     add('Paiements à encaisser', by.signe || 0, 'dossiers signés, production en attente', by.signe ? 'warn' : null, '/dashboard/dossiers?status=signe');
     add('Paiements en retard', billing.late_count, billing.late_count ? `${billing.late_amount.toLocaleString('fr-FR')} DA d’échéances passées` : 'toutes les échéances sont réglées', billing.late_count ? 'warn' : null, '/dashboard/dossiers?status=retard');
+    const suspended = await count('SELECT COUNT(*) n FROM prospects WHERE suspended_at IS NOT NULL');
+    if (suspended) add('Clients suspendus', suspended, 'à réactiver ou à annuler', 'warn', '/dashboard/dossiers?status=suspendu');
     add('En production', by.creation_en_cours || 0, null, null, '/dashboard/dossiers?status=creation_en_cours');
     add('Revenu récurrent', (await count("SELECT COALESCE(SUM(o.price_month),0) n FROM prospects p JOIN offers o ON o.id=p.offer_id WHERE p.label='client'")).toLocaleString('fr-FR') + ' DA', 'HT / mois');
     add('Validation du 1er coup', await firstTimeRate(), 'sans modification demandée');
@@ -593,20 +596,20 @@ router.get('/dashboard', wrap(async (req, res) => {
   }
   if (u.role === 'charge_clientele') {
     add('Clients suivis', await count('SELECT COUNT(DISTINCT prospect_id) n FROM dossiers WHERE cc_id=?', [id]));
-    add('À présenter', await count("SELECT COUNT(*) n FROM tasks t WHERE t.status='validation_client' AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=t.prospect_id AND ca.user_id=?)", [id]), null, 'accent');
-    add('En attente client > 48h', await count("SELECT COUNT(*) n FROM tasks t WHERE t.status='validation_client' AND t.updated_at < NOW()-INTERVAL 48 HOUR AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=t.prospect_id AND ca.user_id=?)", [id]), 'relancer par un 2e canal', 'warn');
-    add('Modifications en cours', await count("SELECT COUNT(*) n FROM tasks t WHERE t.status='modification_demandee' AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=t.prospect_id AND ca.user_id=?)", [id]));
+    add('À présenter', await count("SELECT COUNT(*) n FROM tasks t WHERE t.paused=0 AND t.status='validation_client' AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=t.prospect_id AND ca.user_id=?)", [id]), null, 'accent');
+    add('En attente client > 48h', await count("SELECT COUNT(*) n FROM tasks t WHERE t.paused=0 AND t.status='validation_client' AND t.updated_at < NOW()-INTERVAL 48 HOUR AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=t.prospect_id AND ca.user_id=?)", [id]), 'relancer par un 2e canal', 'warn');
+    add('Modifications en cours', await count("SELECT COUNT(*) n FROM tasks t WHERE t.paused=0 AND t.status='modification_demandee' AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=t.prospect_id AND ca.user_id=?)", [id]));
     return send({ kpis });
   }
   if (u.role === 'responsable_technique') {
-    add('À valider (technique)', await count("SELECT COUNT(*) n FROM tasks WHERE status='validation_technique'"), 'avant le client', 'accent', '/dashboard/validation');
+    add('À valider (technique)', await count("SELECT COUNT(*) n FROM tasks WHERE paused=0 AND status='validation_technique'"), 'avant le client', 'accent', '/dashboard/validation');
     add('Tâches en retard', await count(`SELECT COUNT(*) n FROM tasks t WHERE ${LATE_TASKS}`), 'échéance dépassée, pas encore rendues', 'warn', '/dashboard/planning');
     add('Validées ce mois', await count(VALIDATED(THIS_MONTH)), 'par le client ou pour lui', null, '/dashboard/planning');
     add('Validation du 1er coup', await firstTimeRate());
     return send({ kpis, production: await productionLoad(30) });
   }
   if (u.role === 'community_manager') {
-    add('Contenus à publier', await count("SELECT COUNT(*) n FROM tasks t WHERE t.status='validee' AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=t.prospect_id AND ca.user_id=?)", [id]), null, 'accent');
+    add('Contenus à publier', await count("SELECT COUNT(*) n FROM tasks t WHERE t.paused=0 AND t.status='validee' AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=t.prospect_id AND ca.user_id=?)", [id]), null, 'accent');
     add('Publiés ce mois', await count("SELECT COUNT(*) n FROM task_history WHERE user_id=? AND action='publication' AND DATE_FORMAT(created_at,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m')", [id]));
     add('Clients gérés', await count('SELECT COUNT(*) n FROM client_assignments WHERE user_id=?', [id]));
     return send({ kpis });
@@ -616,6 +619,8 @@ router.get('/dashboard', wrap(async (req, res) => {
     // Échéancier : retards calculés à partir des encaissements réels, et échéances du mois
     const billing = await lateSummary();
     add('Paiements en retard', billing.late_count, billing.late_count ? `${billing.late_amount.toLocaleString('fr-FR')} DA à relancer` : 'aucune échéance passée impayée', billing.late_count ? 'warn' : null, '/dashboard/dossiers?status=retard');
+    const suspended = await count('SELECT COUNT(*) n FROM prospects WHERE suspended_at IS NOT NULL');
+    if (suspended) add('Clients suspendus', suspended, 'un encaissement les réactive', 'warn', '/dashboard/dossiers?status=suspendu');
     add('Échéances du mois', billing.month_due.toLocaleString('fr-FR') + ' DA', `${billing.month_paid.toLocaleString('fr-FR')} DA déjà encaissés`, 'accent', '/dashboard/planning');
     add('Commandes à encaisser', await count("SELECT COUNT(*) n FROM orders WHERE status='recouvrement'"), null, 'accent');
     add('Montant à encaisser', (await count("SELECT COALESCE(SUM(price),0) n FROM orders WHERE status='recouvrement'")).toLocaleString('fr-FR') + ' DA');
@@ -626,11 +631,11 @@ router.get('/dashboard', wrap(async (req, res) => {
     const p = await one('SELECT p.*, o.name AS offer FROM prospects p LEFT JOIN offers o ON o.id=p.offer_id WHERE client_user_id=?', [id]);
     if (!p) return send({ kpis });
     add('Formule', p.offer || '—');
-    add('À valider', await count("SELECT COUNT(*) n FROM tasks WHERE prospect_id=? AND status='validation_client'", [p.id]), null, 'accent');
+    add('À valider', await count("SELECT COUNT(*) n FROM tasks WHERE paused=0 AND prospect_id=? AND status='validation_client'", [p.id]), null, 'accent');
     add('Publiés ce mois', await count("SELECT COUNT(*) n FROM tasks WHERE prospect_id=? AND status='publiee' AND DATE_FORMAT(updated_at,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m')", [p.id]));
     add('Tickets ouverts', await count("SELECT COUNT(*) n FROM tickets WHERE prospect_id=? AND status<>'resolu'", [p.id]));
     // Échéancier du contrat en cours : prochaine facture ou retard
-    const last = await one('SELECT id, contract_no FROM dossiers WHERE prospect_id=? AND payment_confirmed_at IS NOT NULL ORDER BY id DESC LIMIT 1', [p.id]);
+    const last = await one('SELECT id, contract_no FROM dossiers WHERE prospect_id=? AND payment_confirmed_at IS NOT NULL AND status<>\'annule\' ORDER BY id DESC LIMIT 1', [p.id]);
     const b = last ? await billingFor(last.id) : null;
     if (b) {
       add(b.state === 'en_retard' ? 'Paiement en retard' : 'Prochaine échéance',
@@ -640,10 +645,10 @@ router.get('/dashboard', wrap(async (req, res) => {
     return send({ kpis, client: p });
   }
   // Production (graphiste, photographe, développeur, media buyer)
-  add('À faire aujourd’hui', await count("SELECT COUNT(*) n FROM tasks WHERE assigned_to=? AND due_date<=CURDATE() AND status IN ('a_faire','en_cours','modification_demandee')", [id]), 'retards compris', 'accent', '/dashboard/taches');
-  add('Modifications', await count("SELECT COUNT(*) n FROM tasks WHERE assigned_to=? AND status='modification_demandee'", [id]), null, 'warn');
+  add('À faire aujourd’hui', await count("SELECT COUNT(*) n FROM tasks WHERE paused=0 AND assigned_to=? AND due_date<=CURDATE() AND status IN ('a_faire','en_cours','modification_demandee')", [id]), 'retards compris', 'accent', '/dashboard/taches');
+  add('Modifications', await count("SELECT COUNT(*) n FROM tasks WHERE paused=0 AND assigned_to=? AND status='modification_demandee'", [id]), null, 'warn');
   add('En retard', await count(`SELECT COUNT(*) n FROM tasks t WHERE t.assigned_to=? AND ${LATE_TASKS}`, [id]), 'échéance dépassée', null, '/dashboard/taches');
-  add('En validation', await count("SELECT COUNT(*) n FROM tasks WHERE assigned_to=? AND status IN ('validation_technique','validation_client')", [id]), 'rendues, en attente de retour');
+  add('En validation', await count("SELECT COUNT(*) n FROM tasks WHERE paused=0 AND assigned_to=? AND status IN ('validation_technique','validation_client')", [id]), 'rendues, en attente de retour');
   add('Validées ce mois', await count(VALIDATED(THIS_MONTH, true), [id]));
   send({ kpis });
 }));

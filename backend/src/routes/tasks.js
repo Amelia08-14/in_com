@@ -4,6 +4,7 @@ const router = require('express').Router();
 const { q, one } = require('../db');
 const { allow, CC_STANDBY } = require('../auth');
 const { notify, notifyRole, ymd, wrap, HttpError } = require('../util');
+const { assertActive, syncPaused } = require('../suspension');
 const { cartStep, createServiceTask, checkDeliveryForProspect, fmt } = require('../flow');
 
 const OPEN = ['a_faire', 'en_cours', 'modification_demandee'];
@@ -18,6 +19,12 @@ async function getTask(id) {
     `SELECT t.*, p.name AS client_name, p.client_user_id, u.name AS assigned_name
      FROM tasks t JOIN prospects p ON p.id=t.prospect_id LEFT JOIN users u ON u.id=t.assigned_to WHERE t.id=?`, [id]);
   if (!t) throw new HttpError(404, 'Tâche introuvable');
+  return t;
+}
+// Pour agir sur une tâche : refusé tant que le client est suspendu ou le contrat annulé
+async function getActiveTask(id) {
+  const t = await getTask(id);
+  if (t.paused) await assertActive(t.prospect_id, t.dossier_id);
   return t;
 }
 
@@ -40,7 +47,7 @@ const ROLE_NAME = { charge_clientele: 'chargé de clientèle', graphiste: 'graph
 async function leastLoaded(role) {
   return one(
     `SELECT u.id, u.name,
-       (SELECT COUNT(*) FROM tasks t WHERE t.assigned_to=u.id AND t.status IN (?)) + 3 * (SELECT COUNT(*) FROM client_assignments ca WHERE ca.user_id=u.id) AS charge
+       (SELECT COUNT(*) FROM tasks t WHERE t.assigned_to=u.id AND t.paused=0 AND t.status IN (?)) + 3 * (SELECT COUNT(*) FROM client_assignments ca WHERE ca.user_id=u.id) AS charge
      FROM users u WHERE u.active=1 AND (u.role=? OR FIND_IN_SET(?, u.extra_roles)) ORDER BY charge ASC, u.id LIMIT 1`, [OPEN, role, role]);
 }
 
@@ -111,6 +118,7 @@ async function launchProduction(dossierId, byUserId) {
   if (!offer && monthly) {
     await notifyRole(['responsable_communication', 'admin'], `Production de ${d.client_name} : aucune formule choisie, les tâches ne peuvent pas être réparties`, '/dashboard/dossiers');
   }
+  await syncPaused(d.prospect_id);
   return { added, missing, created };
 }
 
@@ -131,7 +139,7 @@ async function ensureGenerated() {
 async function checkLateAlerts() {
   const rows = await q(
     `SELECT u.id, u.name, u.daily_capacity, COUNT(t.id) late FROM users u
-     JOIN tasks t ON t.assigned_to=u.id AND t.status IN (?) AND t.due_date < CURDATE()
+     JOIN tasks t ON t.assigned_to=u.id AND t.paused=0 AND t.status IN (?) AND t.due_date < CURDATE()
      WHERE (u.role='graphiste' OR FIND_IN_SET('graphiste', u.extra_roles)) GROUP BY u.id HAVING late >= u.daily_capacity * 3`, [OPEN]);
   for (const r of rows) {
     const msg = `Retard cumulé ≥ 3 jours pour ${r.name} (${r.late} tâches)`;
@@ -158,6 +166,8 @@ router.get('/', wrap(async (req, res) => {
   } else if (u.role === 'client') {
     where.push("p.client_user_id=? AND t.status IN ('validation_client','validee','publiee')"); params.push(u.id);
   }
+  // Tâches gelées (client suspendu, contrat annulé) : seuls les responsables les voient encore
+  if ([...PROD_ROLES, 'charge_clientele', 'client'].includes(u.role)) where.push('t.paused=0');
   if (req.query.assigned_to) { where.push('t.assigned_to=?'); params.push(req.query.assigned_to); }
   if (part) { where.push('t.part=?'); params.push(part); }
   if (client_id) { where.push('t.prospect_id=?'); params.push(client_id); }
@@ -165,7 +175,7 @@ router.get('/', wrap(async (req, res) => {
   if (type) { where.push('t.type=?'); params.push(type); }
   // Classement par défaut : modifications en retard, clients en retard sur quota, priorité client, deadline
   const rows = await q(
-    `SELECT t.*, p.name AS client_name, u.name AS assigned_name, (t.due_date < CURDATE() AND t.status IN (?)) AS late,
+    `SELECT t.*, p.name AS client_name, u.name AS assigned_name, (t.paused=0 AND t.due_date < CURDATE() AND t.status IN (?)) AS late,
        (SELECT file_url FROM task_versions v WHERE v.task_id=t.id ORDER BY version DESC LIMIT 1) AS last_file,
        (SELECT MAX(version) FROM task_versions v WHERE v.task_id=t.id) AS version
      FROM tasks t JOIN prospects p ON p.id=t.prospect_id JOIN users u ON u.id=t.assigned_to
@@ -193,6 +203,7 @@ router.post('/', allow('responsable_technique', 'responsable_communication'), wr
   if (dossier_id && !prospect_id) prospect_id = (await one('SELECT prospect_id FROM dossiers WHERE id=?', [dossier_id]))?.prospect_id;
   if (!prospect_id || !assigned_to) throw new HttpError(400, 'Client et intervenant obligatoires');
   if (!String(theme || '').trim()) throw new HttpError(400, 'Indiquez l’intitulé de la tâche');
+  await assertActive(prospect_id, dossier_id || null);
   const who = await one('SELECT id, name FROM users WHERE id=? AND active=1', [assigned_to]);
   if (!who) throw new HttpError(400, 'Intervenant invalide');
   const client = await one('SELECT name FROM prospects WHERE id=?', [prospect_id]);
@@ -214,7 +225,8 @@ router.post('/due', allow('responsable_technique', 'responsable_communication'),
   const due = String(req.body?.due_date || '');
   if (!ids.length) throw new HttpError(400, 'Choisissez au moins une tâche');
   if (!DAY.test(due)) throw new HttpError(400, 'Date invalide');
-  const rows = await q('SELECT t.id, t.due_date, t.assigned_to, t.theme, p.name AS client_name FROM tasks t JOIN prospects p ON p.id=t.prospect_id WHERE t.id IN (?)', [ids]);
+  const rows = await q('SELECT t.id, t.prospect_id, t.dossier_id, t.paused, t.due_date, t.assigned_to, t.theme, p.name AS client_name FROM tasks t JOIN prospects p ON p.id=t.prospect_id WHERE t.id IN (?)', [ids]);
+  for (const t of rows) if (t.paused) await assertActive(t.prospect_id, t.dossier_id);
   const changed = rows.filter((t) => String(t.due_date).slice(0, 10) !== due);
   for (const t of changed) {
     await q('UPDATE tasks SET due_date=? WHERE id=?', [due, t.id]);
@@ -247,7 +259,7 @@ router.patch('/:id/brief', allow('responsable_technique', 'responsable_communica
 
 // GD ouvre la tâche → En cours
 router.post('/:id/open', wrap(async (req, res) => {
-  const t = await getTask(req.params.id);
+  const t = await getActiveTask(req.params.id);
   if (t.assigned_to !== req.user.id) throw new HttpError(403, 'Tâche non attribuée');
   if (t.status === 'a_faire') {
     await q("UPDATE tasks SET status='en_cours' WHERE id=?", [t.id]);
@@ -258,7 +270,7 @@ router.post('/:id/open', wrap(async (req, res) => {
 
 // GD « Ajouter » (création) ou « Modification terminée » → En validation technique
 router.post('/:id/submit', wrap(async (req, res) => {
-  const t = await getTask(req.params.id);
+  const t = await getActiveTask(req.params.id);
   if (t.assigned_to !== req.user.id) throw new HttpError(403, 'Tâche non attribuée');
   if (!OPEN.includes(t.status)) throw new HttpError(400, 'Tâche déjà soumise');
   const { file_url, comment } = req.body;
@@ -296,7 +308,7 @@ async function sendToModification(t, userId, note, by) {
 
 // Responsable technique : validation interne
 router.post('/:id/tech-review', allow('responsable_technique'), wrap(async (req, res) => {
-  const t = await getTask(req.params.id);
+  const t = await getActiveTask(req.params.id);
   if (t.status !== 'validation_technique') throw new HttpError(400, 'Pas en validation technique');
   if (t.assigned_to === req.user.id) throw new HttpError(403, 'On ne valide jamais sa propre conception');
   if (req.body.decision === 'valider') {
@@ -325,7 +337,7 @@ router.post('/:id/tech-review', allow('responsable_technique'), wrap(async (req,
 
 // Client, ou pour lui : responsable communication, community manager, chargé de clientèle
 router.post('/:id/client-review', allow('charge_clientele', 'responsable_communication', 'community_manager', 'client'), wrap(async (req, res) => {
-  const t = await getTask(req.params.id);
+  const t = await getActiveTask(req.params.id);
   if (t.status !== 'validation_client') throw new HttpError(400, 'Pas en validation client');
   if (req.user.role === 'client' && t.client_user_id !== req.user.id) throw new HttpError(403, 'Accès refusé');
   if (req.body.decision === 'valider') {
@@ -343,7 +355,7 @@ router.post('/:id/client-review', allow('charge_clientele', 'responsable_communi
 
 // CM : publication d'un contenu validé
 router.post('/:id/publish', allow('community_manager'), wrap(async (req, res) => {
-  const t = await getTask(req.params.id);
+  const t = await getActiveTask(req.params.id);
   if (t.status !== 'validee') throw new HttpError(400, 'Contenu non validé');
   await q("UPDATE tasks SET status='publiee' WHERE id=?", [t.id]);
   await log(t.id, req.user.id, 'publication', 'publiee');
@@ -373,7 +385,7 @@ async function gdStats(userId, from, to) {
     `SELECT COUNT(*) planned,
        SUM(status NOT IN (?)) done,
        SUM(status IN (?) AND due_date<CURDATE()) late
-     FROM tasks WHERE assigned_to=? AND (due_date<=CURDATE() AND (status IN (?) OR DATE(completed_at)=CURDATE()))`,
+     FROM tasks WHERE paused=0 AND assigned_to=? AND (due_date<=CURDATE() AND (status IN (?) OR DATE(completed_at)=CURDATE()))`,
     [OPEN, OPEN, userId, OPEN]);
   const reassigned = await one('SELECT COUNT(*) n FROM tasks WHERE reassigned_from=? AND status IN (?)', [userId, OPEN.concat(['validation_technique'])]);
   const creations = Number(a.creations || 0);
@@ -425,7 +437,7 @@ router.get('/quotas', wrap(async (req, res) => {
   let filter = '';
   if (PROD_ROLES.includes(u.role)) { filter = 'AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=p.id AND ca.user_id=?)'; params.push(u.id); }
   res.json(await q(
-    `SELECT p.id, p.name, p.priority, o.name AS offer, o.posts_month, o.stories_month,
+    `SELECT p.id, p.name, p.priority, p.suspended_at, o.name AS offer, o.posts_month, o.stories_month,
        (SELECT COUNT(*) FROM client_files f WHERE f.prospect_id=p.id) AS files_count,
        (SELECT MAX(d.contract_no) FROM dossiers d WHERE d.prospect_id=p.id) AS contract_no,
        (SELECT COUNT(*) FROM tasks t WHERE t.prospect_id=p.id AND t.type='conception' AND t.status IN ('validee','publiee','validation_client','validation_technique') AND DATE_FORMAT(t.due_date,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m')) AS posts_done,

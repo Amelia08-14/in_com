@@ -352,6 +352,7 @@ async function createServiceTask({ prospectId, dossierId, label, quantity = 1, b
     [prospectId, dossierId || null, who.id, job.type, theme, `${origin} payé par le client. Réalisez-le puis déposez le lien : il part en validation.`, due && due > ymd() ? due : ymd()]);
   await q("INSERT INTO task_history (task_id, user_id, action, status, note) VALUES (?,?, 'creation_manuelle', 'a_faire', ?)", [r.insertId, byUserId, origin]);
   await notify(who.id, `Nouvelle tâche (${p?.name}) : ${theme}. Réalisez-la puis déposez le lien dans Mes tâches.`, '/dashboard/taches');
+  await require('./suspension').syncPaused(prospectId);
   return r.insertId;
 }
 
@@ -366,7 +367,7 @@ async function reopenDossier(dossierId, note) {
 async function remindLaunches(today = ymd()) {
   const rows = await q(
     `SELECT d.id, d.prospect_id, d.title, d.launch_date, d.status, d.payment_status, DATEDIFF(d.launch_date, ?) AS days FROM dossiers d
-     WHERE d.launch_date IS NOT NULL AND DATEDIFF(d.launch_date, ?) IN (7,3,1,0)`, [today, today]);
+     WHERE d.launch_date IS NOT NULL AND d.status<>'annule' AND NOT EXISTS (SELECT 1 FROM prospects p WHERE p.id=d.prospect_id AND p.suspended_at IS NOT NULL) AND DATEDIFF(d.launch_date, ?) IN (7,3,1,0)`, [today, today]);
   for (const d of rows) {
     const when = d.days === 0 ? 'aujourd’hui' : d.days === 1 ? 'demain' : `dans ${d.days} jours`;
     const msg = `Lancement ${when} (${String(d.launch_date).slice(0, 10).split('-').reverse().join('/')}) : ${d.title}.${d.payment_status === 'paye' ? ' Vérifiez que tout est prêt.' : ' Attention, le paiement n’est pas encore confirmé.'}`;

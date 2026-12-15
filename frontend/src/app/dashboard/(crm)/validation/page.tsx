@@ -46,7 +46,9 @@ function moveFor(from: string, to: string, role: string, mine: boolean): Move | 
 export default function Validation() {
   const me = useMe();
   const scope = me.role === 'graphiste' ? '?scope=all' : '';
-  const { data: rows, reload } = useData<any[]>(`/tasks${scope}`);
+  const { data, reload } = useData<any[]>(`/tasks${scope}`);
+  // Les tâches gelées (client suspendu, contrat annulé) quittent le circuit
+  const rows = data?.filter((t) => !t.paused);
   const [open, setOpen] = useState<number | null>(null);
   const [drag, setDrag] = useState<any>(null);
   const [over, setOver] = useState('');

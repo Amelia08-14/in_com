@@ -10,6 +10,7 @@ import EditorialCalendar from '@/components/EditorialCalendar';
 import AdminDocs from '@/components/AdminDocs';
 import JournalBox, { dayStr } from '@/components/Journal';
 import { AddPrestation, SplitCard } from '@/components/Prestation';
+import SuspendBar from '@/components/Suspension';
 import CustomOffer, { ServiceLines } from '@/components/CustomOffer';
 import ClientFiles from '@/components/ClientFiles';
 import ClientAccess from '@/components/ClientAccess';
@@ -185,7 +186,7 @@ function DossierTasks({ d, canCreate, onDone }: { d: any; canCreate: boolean; on
               <tr key={t.id}>
                 <td><b>{t.theme || t.type}</b>{t.brief && <span className="sub">{t.brief}</span>}</td>
                 <td>{t.assigned_name}</td><td>{fmtDate(t.due_date)}</td>
-                <td><Badge map={TASK_STATUS} value={t.status} /></td>
+                <td>{t.paused ? <span className="badge danger">Gelée</span> : <Badge map={TASK_STATUS} value={t.status} />}</td>
                 {isAdmin && <td><button className="btn btn-ghost btn-xs danger-text" onClick={() => confirm(`Supprimer la tâche « ${t.theme || t.type} » ?`) && run(() => api(`/tasks/${t.id}`, { method: 'DELETE' }), 'Tâche supprimée', onDone)}>Supprimer</button></td>}
               </tr>
             ))}
@@ -247,6 +248,12 @@ function dossierStep(d: any, me: any): Step {
   const canPay = CASHIERS.includes(role);
   const isResp = ['responsable_communication', 'admin'].includes(role);
   const signer = d.signed_by_name || 'le commercial';
+  if (d.status === 'annule') return { tone: 'done', title: 'Contrat annulé', you: 'Ce contrat est arrêté : plus de tâches ni d’échéances. Son historique et ses encaissements sont conservés.' };
+  if (d.suspended_at) {
+    const due = d.billing?.late_amount ? `${fmtDA(d.billing.late_amount)} en retard de paiement sur ce contrat` : 'Une autre prestation de ce client est en retard de paiement';
+    if (role === 'client') return { title: 'Production en pause', you: `${d.billing?.late_amount ? `Une échéance de ${fmtDA(d.billing.late_amount)} est en retard` : 'Une échéance est en retard'}. Réglez-la ou contactez-nous.`, then: 'votre production reprend aussitôt.' };
+    return { title: 'Client suspendu', you: `${due} : toutes ses tâches sont gelées depuis le ${fmtDate(d.suspended_at)}.`, then: 'elles reviennent dès que le retard est encaissé, ou si un responsable réactive le client.' };
+  }
   if (d.status === 'signe') {
     if (role === 'client') return { tone: 'wait', title: 'Paiement attendu', you: 'Dès réception de votre paiement, votre équipe IN COM est attribuée et la production démarre.' };
     if (noOffer(d)) return isResp
@@ -335,9 +342,9 @@ function PaymentCard({ d, onDone }: { d: any; onDone: () => void }) {
 
 // État des échéances : à jour, à payer aujourd'hui, en retard, soldé
 const BILL_STATE: Record<string, [string, string]> = {
-  a_jour: ['À jour', 'ok'], a_payer: ['Échéance aujourd’hui', 'warn'], en_retard: ['En retard', 'danger'], solde: ['Soldé', 'ok'], non_demarre: ['Paiement attendu', 'neutral'],
+  a_jour: ['À jour', 'ok'], a_payer: ['Échéance aujourd’hui', 'warn'], en_retard: ['En retard', 'danger'], solde: ['Soldé', 'ok'], non_demarre: ['Paiement attendu', 'neutral'], annule: ['Annulé', 'neutral'],
 };
-const ITEM_STATE: Record<string, [string, string]> = { payee: ['Payée', 'ok'], a_payer: ['À payer aujourd’hui', 'warn'], en_retard: ['En retard', 'danger'], a_venir: ['À venir', 'neutral'] };
+const ITEM_STATE: Record<string, [string, string]> = { payee: ['Payée', 'ok'], a_payer: ['À payer aujourd’hui', 'warn'], en_retard: ['En retard', 'danger'], a_venir: ['À venir', 'neutral'], annulee: ['Annulée', 'neutral'] };
 
 // Échéancier : une facture par mois à la même date ; les encaissements soldent les échéances dans l'ordre
 function Schedule({ b }: { b: any }) {
@@ -462,16 +469,17 @@ function DossierModal({ id, onClose, onDone, onOpen }: { id: number; onClose: ()
   // Accès client : créé à la signature ; les responsables, le recouvrement, le commercial signataire et le CC peuvent le renvoyer
   const canAccess = [...EDITORS, ...CASHIERS].includes(me.role) || d.signed_by === me.id || d.cc_id === me.id;
   const removeDossier = () => {
-    if (!confirm(`Supprimer le dossier ${d.title} ? Son historique sera perdu.`)) return;
+    if (!confirm(`Supprimer le dossier ${d.title} ? Son historique sera perdu${d.status === 'annule' ? ', ainsi que ses tâches non terminées' : ''}.`)) return;
     run(() => api(`/dossiers/${d.id}`, { method: 'DELETE' }), 'Dossier supprimé', () => { onDone(); onClose(); });
   };
 
   return (
     <Modal title={d.title} onClose={onClose} wide>
-      <Flow status={d.status} />
+      {d.status !== 'annule' && <Flow status={d.status} />}
       <NextStep step={dossierStep(d, me)}>
         {canPay && <button className="btn btn-primary btn-sm" onClick={() => document.getElementById('paiement-dossier')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Aller au paiement</button>}
       </NextStep>
+      {(d.suspended_at || d.status === 'annule') && canEdit && <SuspendBar d={d} onDone={done} />}
       {(canEdit || d.siblings?.length > 0) && (
         <div className="presta-bar">
           {canEdit && <button type="button" className="btn btn-dark btn-sm" onClick={() => setAdding(true)}>+ Ajouter une prestation</button>}
@@ -501,8 +509,8 @@ function DossierModal({ id, onClose, onDone, onOpen }: { id: number; onClose: ()
       {d.client && <ClientCard c={d.client} />}
       {d.client && <ClientAccess d={d} canManage={canAccess} onDone={done} key={`${d.account?.id}-${d.account?.must_change_password}`} />}
       {d.client && <ClientFiles prospectId={d.prospect_id} dossierId={d.id} hint="Contrat, charte graphique, logos et photos : déposés ici par l’équipe ou par le client depuis son espace. Plus de lien Drive." />}
-      {canEdit && <EditDossier d={d} onDone={done} key={`${d.status}-${d.payment_status}-${d.offer_id}`} />}
-      {canEdit && d.status !== 'signe' && d.items?.length > 0 && (Number(d.offer?.price_month) > 0 || d.items.length > 1) && <SplitCard d={d} onDone={(nid) => { done(); onOpen(nid); }} key={`split-${d.items.length}-${d.paid_total}`} />}
+      {canEdit && d.status !== 'annule' && <EditDossier d={d} onDone={done} key={`${d.status}-${d.payment_status}-${d.offer_id}`} />}
+      {canEdit && !['signe', 'annule'].includes(d.status) && d.items?.length > 0 && (Number(d.offer?.price_month) > 0 || d.items.length > 1) && <SplitCard d={d} onDone={(nid) => { done(); onOpen(nid); }} key={`split-${d.items.length}-${d.paid_total}`} />}
       <div id="paiement-dossier" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 18 }}>
       {canPay && <PaymentCard d={d} onDone={done} key={`${d.contract_total}-${d.engagement_months}`} />}
       {me.role === 'client' && d.billing?.items?.length > 0 && (
@@ -512,7 +520,7 @@ function DossierModal({ id, onClose, onDone, onOpen }: { id: number; onClose: ()
           <Schedule b={d.billing} />
         </div>
       )}
-      {d.status !== 'signe' && me.role !== 'client' && <PaymentsCard d={d} canCash={CASHIERS.includes(me.role)} onDone={done} key={`${d.paid_total}-${d.contract_total}`} />}
+      {d.status !== 'signe' && me.role !== 'client' && <PaymentsCard d={d} canCash={CASHIERS.includes(me.role) && d.status !== 'annule'} onDone={done} key={`${d.paid_total}-${d.contract_total}`} />}
       </div>
 
       {isResp && d.status !== 'signe' && (
@@ -532,6 +540,7 @@ function DossierModal({ id, onClose, onDone, onOpen }: { id: number; onClose: ()
           ))}
         </div>
       </div>
+      {canEdit && !d.suspended_at && d.status !== 'annule' && <SuspendBar d={d} onDone={done} />}
       {me.role === 'admin' && <button className="btn btn-ghost btn-sm danger-text" style={{ justifySelf: 'start' }} onClick={removeDossier}>Supprimer le dossier</button>}
     </Modal>
   );
@@ -543,9 +552,10 @@ export default function Dossiers() {
   const [tab, setTab] = useState('tous');
   const [open, setOpen] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
+  const suspended = (d: any) => !!d.suspended_at && d.status !== 'annule';
   const upcoming = (d: any) => !!d.launch_date && String(d.launch_date).slice(0, 10) >= dayStr(new Date());
   useEffect(() => { const s = new URLSearchParams(window.location.search).get('status'); if (s) setTab(s); }, []);
-  const list = (rows || []).filter((d) => tab === 'tous' || (tab === 'retard' ? d.billing?.state === 'en_retard' : tab === 'lancement' ? upcoming(d) : d.status === tab));
+  const list = (rows || []).filter((d) => tab === 'tous' || (tab === 'retard' ? d.billing?.state === 'en_retard' : tab === 'lancement' ? upcoming(d) : tab === 'suspendu' ? suspended(d) : d.status === tab));
   if (tab === 'lancement') list.sort((a, b) => String(a.launch_date).localeCompare(String(b.launch_date)));
   const n = (s: string) => (rows || []).filter((d) => d.status === s).length;
   const late = (rows || []).filter((d) => d.billing?.state === 'en_retard').length;
@@ -560,7 +570,7 @@ export default function Dossiers() {
       />
       {me.role !== 'client' && (
         <Tabs value={tab} onChange={setTab} items={[
-          ['tous', 'Tous'], ['signe', 'À encaisser', n('signe')], ['retard', 'Paiement en retard', late], ['lancement', 'Lancement à venir', (rows || []).filter(upcoming).length], ['creation_en_cours', 'En production', n('creation_en_cours')], ['livre', 'Livrés', n('livre')],
+          ['tous', 'Tous'], ['signe', 'À encaisser', n('signe')], ['retard', 'Paiement en retard', late], ['suspendu', 'Suspendus', (rows || []).filter(suspended).length], ['lancement', 'Lancement à venir', (rows || []).filter(upcoming).length], ['creation_en_cours', 'En production', n('creation_en_cours')], ['livre', 'Livrés', n('livre')], ['annule', 'Annulés', n('annule')],
         ]} />
       )}
       {list.length === 0 ? <Empty>Aucun dossier.</Empty> : (
@@ -572,7 +582,7 @@ export default function Dossiers() {
                 <tr key={d.id} className="click" onClick={() => setOpen(d.id)}>
                   <td>{d.contract_no ? <b>{d.contract_no}</b> : <span className="sub">—</span>}</td>
                   <td><b>{d.client_name}</b><span className="sub">{SERVICE_TYPE[d.service_type]}</span>{upcoming(d) && <span className="badge info">Lancement le {fmtDate(d.launch_date)}</span>}</td>
-                  <td><Badge map={DOSSIER_STATUS} value={d.status} /></td>
+                  <td>{suspended(d) ? <span className="badge danger">Suspendu</span> : <Badge map={DOSSIER_STATUS} value={d.status} />}</td>
                   <td>{d.offer || d.items_label || '—'}<span className="sub">{fmtDA(d.amount)}</span></td>
                   <td>{d.status === 'signe' || !d.billing ? <Badge map={PAYMENT_STATUS} value={d.payment_status || 'en_attente'} /> : <Badge map={BILL_STATE} value={d.billing.state} />}
                     {d.billing?.state === 'en_retard' ? <span className="sub" style={{ color: 'var(--danger)' }}>{fmtDA(d.billing.late_amount)} en retard</span>

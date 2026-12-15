@@ -4,10 +4,11 @@
 const router = require('express').Router();
 const { q, one, pool } = require('../db');
 const { allow, CC_STANDBY } = require('../auth');
-const { notify, notifyRole, wrap, HttpError } = require('../util');
+const { notify, notifyRole, ymd, wrap, HttpError } = require('../util');
 const { launchProduction } = require('./tasks');
 const { saveCustomOffer, parseItems, saveItems, createServiceTask, setContractNo, ensureClientAccount, changeClientEmail, ADMIN_DOCS, requiredDocs, adminDocsState } = require('../flow');
 const { BILLING_COLS, billing, billingFor, syncInvoices } = require('../billing');
+const { LIMIT_DAYS, addDays, overdue, syncPaused, release, review } = require('../suspension');
 
 async function log(dossierId, userId, status, note = null) {
   await q('INSERT INTO dossier_history (dossier_id, user_id, status, note) VALUES (?,?,?,?)', [dossierId, userId, status, note]);
@@ -15,7 +16,7 @@ async function log(dossierId, userId, status, note = null) {
 
 async function getDossier(id) {
   const d = await one(
-    `SELECT d.*, p.name AS client_name, p.client_user_id, s.name AS signed_by_name
+    `SELECT d.*, p.name AS client_name, p.client_user_id, p.suspended_at, p.suspend_grace_until, s.name AS signed_by_name
      FROM dossiers d JOIN prospects p ON p.id=d.prospect_id LEFT JOIN users s ON s.id=d.signed_by WHERE d.id=?`, [id]);
   if (!d) throw new HttpError(404, 'Dossier introuvable');
   return d;
@@ -52,7 +53,7 @@ router.get('/', wrap(async (req, res) => {
   }
   if (req.query.status && req.query.status !== 'retard') { where.push('d.status=?'); params.push(req.query.status); }
   const rows = await q(
-    `SELECT d.*, p.name AS client_name, p.phone AS client_phone, p.client_user_id, o.name AS offer, s.name AS signed_by_name, c.name AS cc_name, ${MONEY},
+    `SELECT d.*, p.name AS client_name, p.phone AS client_phone, p.client_user_id, p.suspended_at, o.name AS offer, s.name AS signed_by_name, c.name AS cc_name, ${MONEY},
        (SELECT GROUP_CONCAT(IF(i.quantity>1, CONCAT(i.quantity, ' × ', i.label), i.label) ORDER BY i.id SEPARATOR ', ') FROM dossier_items i WHERE i.dossier_id=d.id) AS items_label,
        ${BILLING_COLS.replace('d.id, d.contract_no, ', '')}
      FROM dossiers d JOIN prospects p ON p.id=d.prospect_id LEFT JOIN offers o ON o.id=d.offer_id
@@ -144,7 +145,7 @@ router.get('/:id', wrap(async (req, res) => {
        cu.email AS account_email, cu.phone AS account_phone, cu.company, cu.activity, cu.city, cu.website, cu.social_url, cu.nif, cu.rc
      FROM prospects p LEFT JOIN users cu ON cu.id=p.client_user_id WHERE p.id=?`, [d.prospect_id]);
   const tasks = u.role === 'client' ? [] : await q(
-    `SELECT t.id, t.type, t.theme, t.brief, t.status, t.due_date, u.name AS assigned_name FROM tasks t JOIN users u ON u.id=t.assigned_to
+    `SELECT t.id, t.type, t.theme, t.brief, t.status, t.paused, t.due_date, u.name AS assigned_name FROM tasks t JOIN users u ON u.id=t.assigned_to
      WHERE t.prospect_id=? AND (t.dossier_id=? OR t.dossier_id IS NULL) ORDER BY t.due_date DESC, t.id DESC LIMIT 50`, [d.prospect_id, d.id]);
   // Les autres prestations du même client, chacune avec son contrat et ses paiements
   const siblings = await q(
@@ -178,6 +179,7 @@ const frDay = (s) => String(s).slice(0, 10).split('-').reverse().join('/');
 const hasItems = async (id) => !!(await one('SELECT id FROM dossier_items WHERE dossier_id=? LIMIT 1', [id]));
 router.patch('/:id', allow(...EDITORS), wrap(async (req, res) => {
   const d = await getDossier(req.params.id);
+  if (d.status === 'annule') throw new HttpError(400, 'Contrat annulé : rétablissez-le avant de le modifier');
   const b = req.body || {};
   const f = {};
   let custom = null;
@@ -270,6 +272,7 @@ router.patch('/:id', allow(...EDITORS), wrap(async (req, res) => {
     launch = await launchProduction(d.id, req.user.id);
   }
   await syncInvoices(d.id);
+  await review(d.prospect_id, req.user.id);
   res.json({ ok: true, launch });
 }));
 
@@ -322,6 +325,7 @@ async function cancelPayment(d, userId, chosenStatus) {
 router.post('/:id/payments', allow(...CASHIERS), wrap(async (req, res) => {
   const d = await getDossier(req.params.id);
   if (d.status === 'signe') throw new HttpError(400, 'Confirmez d’abord le premier paiement');
+  if (d.status === 'annule') throw new HttpError(400, 'Contrat annulé : rétablissez-le avant d’encaisser');
   const amount = Math.max(0, parseInt(req.body.amount, 10) || 0);
   if (!amount) throw new HttpError(400, 'Indiquez le montant encaissé');
   const mode = ['bureau', 'terrain', 'virement'].includes(req.body.mode) ? req.body.mode : d.payment_mode;
@@ -333,7 +337,9 @@ router.post('/:id/payments', allow(...CASHIERS), wrap(async (req, res) => {
   if (d.signed_by) await notify(d.signed_by, `Encaissement de ${amount.toLocaleString('fr-FR')} DA pour ${d.client_name}${rest ? ` · reste ${rest.toLocaleString('fr-FR')} DA` : ' · contrat soldé'}.`, '/dashboard/dossiers');
   if (d.client_user_id) await notify(d.client_user_id, `Paiement de ${amount.toLocaleString('fr-FR')} DA bien reçu. Merci !`, '/espace-client/projets');
   await syncInvoices(d.id);
-  res.json({ ok: true, rest, billing: await billingFor(d.id) });
+  // Retard réglé : le client suspendu repart aussitôt
+  const reactivated = await review(d.prospect_id, req.user.id);
+  res.json({ ok: true, rest, reactivated, billing: await billingFor(d.id) });
 }));
 
 router.delete('/:id/payments/:pid', allow(...CASHIERS), wrap(async (req, res) => {
@@ -346,7 +352,11 @@ router.delete('/:id/payments/:pid', allow(...CASHIERS), wrap(async (req, res) =>
 }));
 
 router.delete('/:id', allow(), wrap(async (req, res) => {
-  await q('DELETE FROM dossiers WHERE id=?', [req.params.id]);
+  const d = await getDossier(req.params.id);
+  // Contrat annulé : ses tâches jamais terminées partent avec lui, sinon elles reviendraient dans les listes
+  if (d.status === 'annule') await q("DELETE FROM tasks WHERE dossier_id=? AND status NOT IN ('validee','publiee')", [d.id]);
+  await q('DELETE FROM dossiers WHERE id=?', [d.id]);
+  await review(d.prospect_id, req.user.id);
   res.json({ ok: true });
 }));
 
@@ -422,12 +432,61 @@ router.post('/prestation', allow(...EDITORS), wrap(async (req, res) => {
   res.json({ id, contract_no: contractNo, launch });
 }));
 
+// ───────── Client suspendu : réactiver, ou annuler le contrat ─────────
+// La formule du client est celle de son abonnement encore en cours (aucune si tout est annulé)
+async function refreshOffer(prospectId) {
+  await q("UPDATE prospects SET offer_id=(SELECT d.offer_id FROM dossiers d WHERE d.prospect_id=? AND d.service_type='abonnement' AND d.status<>'annule' AND d.offer_id IS NOT NULL ORDER BY d.id DESC LIMIT 1) WHERE id=?", [prospectId, prospectId]);
+}
+
+router.post('/:id/reactivate', allow(...EDITORS), wrap(async (req, res) => {
+  const d = await getDossier(req.params.id);
+  const today = ymd();
+  const cancelled = d.status === 'annule';
+  if (!cancelled && !d.suspended_at) throw new HttpError(400, 'Ce client n’est pas suspendu');
+  const until = launchDate(req.body?.until) || addDays(today, LIMIT_DAYS);
+  if (until <= today || until > addDays(today, 90)) throw new HttpError(400, 'Choisissez une date limite de paiement dans les 90 jours à venir');
+  if (cancelled) {
+    const status = d.payment_confirmed_at ? 'creation_en_cours' : 'signe';
+    await q('UPDATE dossiers SET status=? WHERE id=?', [status, d.id]);
+    if (status !== 'signe') await q("UPDATE carts SET status='en_production' WHERE dossier_id=? AND status='annulee'", [d.id]);
+    if (d.service_type === 'abonnement') await refreshOffer(d.prospect_id);
+    await log(d.id, req.user.id, status, 'Contrat rétabli');
+    await syncInvoices(d.id);
+    // Même délai qu'une réactivation : pas de suspension dès le lendemain
+    if (!d.suspended_at && (await overdue(d.prospect_id)).length) await q('UPDATE prospects SET suspend_grace_until=? WHERE id=?', [until, d.prospect_id]);
+    await syncPaused(d.prospect_id);
+    await notifyRole('responsable_communication', `Contrat rétabli : ${d.title}.`, '/dashboard/dossiers');
+  } else {
+    await release(d.prospect_id, req.user.id, { until, why: `accord de ${(await one('SELECT name FROM users WHERE id=?', [req.user.id]))?.name || 'la direction'}` });
+  }
+  res.json({ ok: true, until });
+}));
+
+router.post('/:id/cancel', allow(...EDITORS), wrap(async (req, res) => {
+  const d = await getDossier(req.params.id);
+  if (d.status === 'annule') throw new HttpError(400, 'Ce contrat est déjà annulé');
+  const reason = String(req.body?.reason || '').trim().slice(0, 400);
+  if (reason.length < 3) throw new HttpError(400, 'Indiquez pourquoi le contrat est annulé');
+  await q("UPDATE dossiers SET status='annule' WHERE id=?", [d.id]);
+  await q("UPDATE carts SET status='annulee' WHERE dossier_id=? AND status<>'livree'", [d.id]);
+  if (d.service_type === 'abonnement') await refreshOffer(d.prospect_id);
+  await log(d.id, req.user.id, 'annule', reason);
+  const people = (await q("SELECT DISTINCT assigned_to AS id FROM tasks WHERE dossier_id=? AND status NOT IN ('validee','publiee')", [d.id])).map((t) => t.id);
+  await syncPaused(d.prospect_id);
+  await notifyRole(['responsable_communication', 'recouvrement', 'admin'], `Contrat annulé : ${d.title}. ${reason}`, '/dashboard/dossiers');
+  await notify(people, `Contrat annulé : ${d.title}. Ses tâches sont retirées de votre liste.`, '/dashboard/taches');
+  // C'était le seul contrat en retard : les autres prestations du client reprennent
+  const reactivated = await review(d.prospect_id, req.user.id);
+  res.json({ ok: true, reactivated });
+}));
+
 // ───────── Séparer un service mélangé à une autre prestation ─────────
 // Les services choisis, leurs tâches et la part déjà payée partent dans un dossier à part ; le reste garde son contrat.
 // Le total encaissé ne change pas : il est seulement réparti entre les deux dossiers.
 router.post('/:id/split', allow(...EDITORS), wrap(async (req, res) => {
   const d = await getDossier(req.params.id);
   const b = req.body || {};
+  if (d.status === 'annule') throw new HttpError(400, 'Contrat annulé : rétablissez-le d’abord');
   const offer = d.offer_id ? await one('SELECT * FROM offers WHERE id=?', [d.offer_id]) : null;
   const hasPlan = Number(offer?.price_month) > 0;
   const all = await q('SELECT * FROM dossier_items WHERE dossier_id=?', [d.id]);
@@ -497,6 +556,7 @@ router.post('/:id/split', allow(...EDITORS), wrap(async (req, res) => {
     const cms = await q("SELECT user_id FROM client_assignments WHERE prospect_id=? AND role='community_manager'", [d.prospect_id]);
     await notify(cms.map((c) => c.user_id), `${d.client_name} : préparez le calendrier éditorial du mois de son abonnement.`, '/dashboard/dossiers');
   }
+  await review(d.prospect_id, req.user.id);
   res.json({ ok: true, id: newId });
 }));
 

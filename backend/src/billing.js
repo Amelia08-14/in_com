@@ -56,6 +56,8 @@ function billing(d, today = ymd()) {
     const status = paid >= e.amount ? 'payee' : e.due_date > today ? 'a_venir' : e.due_date === today ? 'a_payer' : 'en_retard';
     return { ...e, paid, rest: e.amount - paid, status, issued: e.due_date <= today };
   });
+  // Contrat annulé : plus rien à réclamer, l'échéancier reste pour mémoire
+  if (d.dossier_status === 'annule') return { state: 'annule', items: items.map((e) => ({ ...e, status: e.status === 'payee' ? 'payee' : 'annulee' })), next: null, late_count: 0, late_amount: 0, due_now: 0, engagement_end: null, engagement_over: false };
   const late = items.filter((e) => e.status === 'en_retard');
   const open = items.filter((e) => e.status !== 'payee');
   const next = open[0] || null;
@@ -80,7 +82,7 @@ async function billingFor(dossierId) {
 async function syncInvoices(dossierId = null) {
   const rows = await q(
     `SELECT ${BILLING_COLS}, p.name AS client_name, p.client_user_id FROM dossiers d LEFT JOIN offers o ON o.id=d.offer_id JOIN prospects p ON p.id=d.prospect_id
-     WHERE d.payment_confirmed_at IS NOT NULL ${dossierId ? 'AND d.id=?' : ''}`, dossierId ? [dossierId] : []);
+     WHERE d.payment_confirmed_at IS NOT NULL AND d.status<>'annule' ${dossierId ? 'AND d.id=?' : ''}`, dossierId ? [dossierId] : []);
   let created = 0;
   for (const d of rows) {
     const b = billing(d);
@@ -100,7 +102,7 @@ async function syncInvoices(dossierId = null) {
 
 // Résumé des retards de paiement de tous les dossiers (tableaux de bord)
 async function lateSummary() {
-  const rows = await q(`SELECT ${BILLING_COLS}, p.name AS client_name FROM dossiers d LEFT JOIN offers o ON o.id=d.offer_id JOIN prospects p ON p.id=d.prospect_id WHERE d.payment_confirmed_at IS NOT NULL`);
+  const rows = await q(`SELECT ${BILLING_COLS}, p.name AS client_name FROM dossiers d LEFT JOIN offers o ON o.id=d.offer_id JOIN prospects p ON p.id=d.prospect_id WHERE d.payment_confirmed_at IS NOT NULL AND d.status<>'annule'`);
   const all = rows.map((d) => ({ id: d.id, client_name: d.client_name, ...billing(d) }));
   const late = all.filter((b) => b.state === 'en_retard');
   const month = ymd().slice(0, 7);

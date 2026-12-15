@@ -99,7 +99,7 @@ function AllTasks() {
   const canDue = ['admin', 'responsable_technique', 'responsable_communication'].includes(me.role);
   const [picked, setPicked] = useState<number[]>([]);
   const [due, setDue] = useState(new Date().toISOString().slice(0, 10));
-  const visible = (rows || []).filter((t) => !['validee', 'publiee'].includes(t.status));
+  const visible = (rows || []).filter((t) => !t.paused && !['validee', 'publiee'].includes(t.status));
   const toggle = (id: number) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   const allOn = visible.length > 0 && visible.every((t) => picked.includes(t.id));
   const applyDue = () => run(() => api('/tasks/due', { body: { ids: picked, due_date: due } }),
@@ -135,13 +135,13 @@ function AllTasks() {
             <tbody>
               {rows?.map((t) => (
                 <tr key={t.id} className={`click ${picked.includes(t.id) ? 'row-picked' : ''}`} onClick={() => setOpen(t.id)}>
-                  {canDue && <td onClick={(e) => e.stopPropagation()}>{!['validee', 'publiee'].includes(t.status) && <input type="checkbox" aria-label={`Sélectionner ${t.theme}`} checked={picked.includes(t.id)} onChange={() => toggle(t.id)} />}</td>}
+                  {canDue && <td onClick={(e) => e.stopPropagation()}>{!t.paused && !['validee', 'publiee'].includes(t.status) && <input type="checkbox" aria-label={`Sélectionner ${t.theme}`} checked={picked.includes(t.id)} onChange={() => toggle(t.id)} />}</td>}
                   <td><b>{t.theme}</b><span className="sub">{t.type} · {t.part}</span></td>
                   <td>{t.client_name}</td>
                   <td>{t.assigned_name}</td>
                   <td>{fmtDate(t.due_date)} {t.late ? <span className="badge danger">Retard</span> : null}</td>
                   <td>{t.modif_count}</td>
-                  <td><Badge map={TASK_STATUS} value={t.status} /></td>
+                  <td>{t.paused ? <span className="badge danger">Gelée</span> : <Badge map={TASK_STATUS} value={t.status} />}</td>
                 </tr>
               ))}
             </tbody>

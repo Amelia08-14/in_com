@@ -34,7 +34,7 @@ export default function Clients() {
             <tbody>
               {rows?.map((c) => (
                 <tr key={c.id}>
-                  <td><b>{c.name}</b>{c.priority === 1 && <span className="badge accent" style={{ marginLeft: 6 }}>Prioritaire</span>}
+                  <td><b>{c.name}</b>{c.suspended_at && <span className="badge danger" style={{ marginLeft: 6 }}>Suspendu</span>}{c.priority === 1 && <span className="badge accent" style={{ marginLeft: 6 }}>Prioritaire</span>}
                     {c.contract_no && <span className="sub">Contrat N° {c.contract_no}</span>}
                     <span className="sub"><button type="button" className="link-btn" onClick={() => setDocs(c)}>Charte, logos & documents{Number(c.files_count) ? ` (${c.files_count})` : ''}</button></span></td>
                   <td>{c.offer || '—'}</td>

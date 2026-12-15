@@ -7,6 +7,7 @@ const router = require('express').Router();
 const { q, one } = require('../db');
 const { PRODUCTION, CC_STANDBY } = require('../auth');
 const { notify, notifyRole, ymd, isWorkday, wrap, HttpError } = require('../util');
+const { assertActive } = require('../suspension');
 const { addReport } = require('./journal');
 const { reopenDossier, logDossier } = require('../flow');
 
@@ -82,6 +83,7 @@ router.post('/', wrap(async (req, res) => {
     `SELECT d.*, o.posts_month, o.stories_month, o.reels_month FROM dossiers d LEFT JOIN offers o ON o.id=d.offer_id WHERE d.id=?`, [req.body.dossier_id]);
   if (!d) throw new HttpError(404, 'Dossier introuvable');
   if (!(await canEdit(req.user, d.prospect_id))) throw new HttpError(403, 'Seuls le community manager du client et les responsables préparent le calendrier');
+  await assertActive(d.prospect_id, d.id);
   if (d.status === 'signe') throw new HttpError(400, 'Le calendrier se prépare une fois le paiement confirmé');
   const exists = await one('SELECT id FROM editorial_calendars WHERE dossier_id=? AND month=?', [d.id, month]);
   if (exists) return res.json(await withItems(await getCalendar(exists.id)));
@@ -112,6 +114,7 @@ const cleanItem = (it, month) => ({
 });
 router.put('/:id', wrap(async (req, res) => {
   const c = await getCalendar(req.params.id);
+  await assertActive(c.prospect_id, c.dossier_id);
   if (!(await canAdjust(req.user, c.prospect_id))) throw new HttpError(403, 'Accès refusé');
   const items = (Array.isArray(req.body.items) ? req.body.items : []).slice(0, 300).map((it) => cleanItem(it, c.month));
   const restricted = !EDITORS.includes(req.user.role);
@@ -183,6 +186,7 @@ router.put('/:id', wrap(async (req, res) => {
 // Envoi au client pour validation
 router.post('/:id/submit', wrap(async (req, res) => {
   const c = await getCalendar(req.params.id);
+  await assertActive(c.prospect_id, c.dossier_id);
   if (!(await canEdit(req.user, c.prospect_id))) throw new HttpError(403, 'Accès refusé');
   if (c.status === 'valide') throw new HttpError(400, 'Calendrier déjà validé');
   const n = await one('SELECT COUNT(*) n FROM editorial_items WHERE calendar_id=?', [c.id]);
@@ -199,6 +203,7 @@ const monthLabel = (m) => new Date(`${m}-15T12:00:00`).toLocaleDateString('fr-FR
 // Décision : le client (ou l'équipe pour lui) valide, ou demande une modification avec une note
 router.post('/:id/decision', wrap(async (req, res) => {
   const c = await getCalendar(req.params.id);
+  await assertActive(c.prospect_id, c.dossier_id);
   const isClient = req.user.role === 'client';
   if (isClient ? !(await canSee(req.user, c.prospect_id)) : !(await canEdit(req.user, c.prospect_id))) throw new HttpError(403, 'Accès refusé');
   if (c.status === 'valide') throw new HttpError(400, 'Calendrier déjà validé');
@@ -273,7 +278,7 @@ async function remindCalendars() {
   const months = now.getDate() >= 22 ? [cur, next] : [cur];
   const rows = await q(
     `SELECT d.id, d.prospect_id, p.name, d.launch_date, DATEDIFF(d.launch_date, CURDATE()) AS launch_in FROM dossiers d JOIN prospects p ON p.id=d.prospect_id
-     WHERE d.service_type='abonnement' AND d.status IN ('creation_en_cours','livre')`);
+     WHERE d.service_type='abonnement' AND d.status IN ('creation_en_cours','livre') AND p.suspended_at IS NULL`);
   for (const d of rows) {
     // Lancement demandé plus tard : pas de rappel avant les 10 jours qui précèdent
     if (d.launch_date && d.launch_in > 10) continue;

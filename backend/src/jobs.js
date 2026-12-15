@@ -15,6 +15,8 @@ async function daily() {
     const { ensureGenerated } = require('./routes/tasks');
     await ensureGenerated();
     await syncInvoices();
+    // Plus de 7 jours de retard de paiement : client suspendu, tâches gelées
+    await require('./suspension').suspendLate();
     // Calendriers éditoriaux à préparer : rappel au community manager
     await require('./routes/editorial').remindCalendars();
     // Campagnes à lancer bientôt, à la date demandée par le client

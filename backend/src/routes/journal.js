@@ -6,6 +6,7 @@ const router = require('express').Router();
 const { q, one } = require('../db');
 const { allow, PRODUCTION, CC_STANDBY } = require('../auth');
 const { notify, notifyRole, ymd, wrap, HttpError } = require('../util');
+const { assertActive } = require('../suspension');
 
 const MANAGERS = ['admin', 'responsable_communication', 'responsable_technique'];
 const TEAM = [...PRODUCTION, 'charge_clientele'];
@@ -43,7 +44,7 @@ function period(query) {
 router.get('/week', team, wrap(async (req, res) => {
   const [from, to] = period(req.query);
   const u = req.user;
-  const where = ['((t.due_date BETWEEN ? AND ?) OR (t.due_date < CURDATE() AND t.status IN (?)))'];
+  const where = ['t.paused=0', '((t.due_date BETWEEN ? AND ?) OR (t.due_date < CURDATE() AND t.status IN (?)))'];
   const params = [from, to, OPEN];
   if (!isManager(u)) {
     if (FOLLOWERS.includes(u.role)) {
@@ -72,6 +73,7 @@ router.post('/move', team, wrap(async (req, res) => {
   // Tout est vérifié avant le premier changement
   for (const t of rows) {
     if (!(await canTouch(req.user, t))) throw new HttpError(403, `« ${t.theme || t.client_name} » n’est pas une de vos tâches`);
+    if (t.paused) await assertActive(t.prospect_id, t.dossier_id);
     if (!OPEN.includes(t.status)) throw new HttpError(400, `« ${t.theme || t.client_name} » est déjà rendue : elle ne se déplace plus`);
   }
   const moved = rows.filter((t) => String(t.due_date).slice(0, 10) !== to);
@@ -107,6 +109,7 @@ router.post('/', team, wrap(async (req, res) => {
     const t = await one('SELECT * FROM tasks WHERE id=?', [taskId]);
     if (!t) throw new HttpError(404, 'Tâche introuvable');
     if (!(await canTouch(req.user, t))) throw new HttpError(403, 'Cette tâche ne vous est pas confiée');
+    if (kind === 'avancement' && t.paused) await assertActive(t.prospect_id, t.dossier_id);
     prospectId = t.prospect_id;
   } else if (prospectId && !isManager(req.user) && !(await follows(req.user.id, prospectId))) throw new HttpError(403, 'Vous ne suivez pas ce client');
   if (kind === 'echange' && !prospectId) throw new HttpError(400, 'Choisissez le client');
@@ -172,8 +175,8 @@ router.get('/summary', allow('responsable_communication', 'responsable_technique
   const people = await q(`SELECT id, name, role, extra_roles FROM users WHERE active=1 AND (role IN (?) OR ${FOLLOWED.map(() => 'FIND_IN_SET(?, extra_roles)').join(' OR ')}) ORDER BY name`, [FOLLOWED, ...FOLLOWED]);
   const by = async (sql, params) => Object.fromEntries((await q(sql, params)).map((r) => [r.uid, r]));
   const tasks = await by(
-    `SELECT assigned_to uid, SUM(due_date BETWEEN ? AND ?) planned, SUM(due_date BETWEEN ? AND ? AND status NOT IN (?)) done,
-       SUM(due_date<CURDATE() AND status IN (?)) late, SUM(status='en_cours') doing FROM tasks GROUP BY assigned_to`, [from, to, from, to, OPEN, OPEN]);
+    `SELECT assigned_to uid, SUM(paused=0 AND due_date BETWEEN ? AND ?) planned, SUM(paused=0 AND due_date BETWEEN ? AND ? AND status NOT IN (?)) done,
+       SUM(paused=0 AND due_date<CURDATE() AND status IN (?)) late, SUM(paused=0 AND status='en_cours') doing FROM tasks GROUP BY assigned_to`, [from, to, from, to, OPEN, OPEN]);
   const reps = await by(
     `SELECT user_id uid, SUM(kind='deplacement') moves, SUM(kind='echange') exchanges, SUM(kind='avancement') progress_notes, SUM(kind='journee') days, MAX(created_at) last_at
      FROM team_reports WHERE user_id IS NOT NULL AND created_at >= ? AND created_at < ? + INTERVAL 1 DAY GROUP BY user_id`, [from, to]);

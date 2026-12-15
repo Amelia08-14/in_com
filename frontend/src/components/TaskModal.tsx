@@ -19,6 +19,7 @@ const ACTION_LABEL: Record<string, string> = {
 function taskStep(t: any, me: any): Step {
   const mine = t.assigned_to === me.id;
   const by = t.assigned_name || 'le créateur';
+  if (t.paused) return { tone: 'wait', title: 'Tâche gelée', you: 'Le client est suspendu pour retard de paiement, ou son contrat est annulé.', then: 'elle reprend quand un responsable réactive le client dans son dossier.' };
   switch (t.status) {
     case 'a_faire': case 'en_cours':
       return mine ? { title: 'Réaliser et envoyer', you: 'Réalisez le contenu, puis collez le lien du fichier et cliquez « Ajouter ».', then: 'le responsable technique valide ou demande une modification.' }
@@ -60,19 +61,21 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
 
   // Ouvrir la tâche → En cours
   useEffect(() => {
-    if (t && t.assigned_to === me.id && t.status === 'a_faire') api(`/tasks/${id}/open`, { method: 'POST' }).then(done).catch(() => {});
+    if (t && !t.paused && t.assigned_to === me.id && t.status === 'a_faire') api(`/tasks/${id}/open`, { method: 'POST' }).then(done).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t?.status]);
 
   if (!t) return <Modal title="Tâche" onClose={onClose}>{error ? <p className="form-err">Impossible d’ouvrir la tâche : {error}</p> : <p>Chargement…</p>}</Modal>;
   const mine = t.assigned_to === me.id;
-  const open = ['a_faire', 'en_cours', 'modification_demandee'].includes(t.status);
+  const live = !t.paused;
+  const open = live && ['a_faire', 'en_cours', 'modification_demandee'].includes(t.status);
   const last = t.versions[0];
 
   return (
     <Modal title={t.theme || 'Tâche'} onClose={onClose} wide>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <Badge map={TASK_STATUS} value={t.status} />
+        {t.paused ? <span className="badge danger">Gelée</span> : null}
         <span className="badge neutral">{t.type}</span>
         <span className="badge neutral">{t.part === 'modification' ? 'Modification' : 'Création'}</span>
         {t.modif_count > 0 && <span className="badge danger">{t.modif_count} modif.</span>}
@@ -84,7 +87,7 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
           </span>
         ) : <>
           <span style={{ color: 'var(--muted)', fontSize: 13 }}>Échéance {fmtDate(t.due_date)}</span>
-          {canDue && !['validee', 'publiee'].includes(t.status) && <button className="link-btn" style={{ fontSize: 13 }} onClick={() => setDue(String(t.due_date).slice(0, 10))}>Modifier</button>}
+          {canDue && live && !['validee', 'publiee'].includes(t.status) && <button className="link-btn" style={{ fontSize: 13 }} onClick={() => setDue(String(t.due_date).slice(0, 10))}>Modifier</button>}
           {!canDue && open && (mine || ['community_manager', 'charge_clientele'].includes(me.role)) && <button className="link-btn" style={{ fontSize: 13 }} onClick={() => setMoving(true)}>Déplacer</button>}
         </>}
       </div>
@@ -122,9 +125,9 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
         </div>
       )}
 
-      {(mine || canDue || ['community_manager', 'charge_clientele'].includes(me.role)) && <JournalBox task={t} onDone={done} />}
+      {live && (mine || canDue || ['community_manager', 'charge_clientele'].includes(me.role)) && <JournalBox task={t} onDone={done} />}
 
-      {isResp && !mine && t.status === 'validation_technique' && (
+      {live && isResp && !mine && t.status === 'validation_technique' && (
         <div className="card">
           <h2>Validation technique</h2>
           <label className="field"><span>Note (obligatoire en cas de refus)</span><textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} /></label>
@@ -135,7 +138,7 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
         </div>
       )}
 
-      {['charge_clientele', 'responsable_communication', 'community_manager', 'client'].includes(me.role) && t.status === 'validation_client' && (
+      {live && ['charge_clientele', 'responsable_communication', 'community_manager', 'client'].includes(me.role) && t.status === 'validation_client' && (
         <div className="card">
           <h2>Validation {me.role === 'client' ? 'de votre contenu' : 'client'}</h2>
           <label className="field"><span>Note (obligatoire pour une modification)</span><textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} /></label>
@@ -146,7 +149,7 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
         </div>
       )}
 
-      {me.role === 'community_manager' && t.status === 'validee' && (
+      {live && me.role === 'community_manager' && t.status === 'validee' && (
         <button className="btn btn-primary" style={{ justifySelf: 'start' }} onClick={() => act('publish', {}, 'Publiée')}>Marquer comme publiée</button>
       )}
 

@@ -71,6 +71,7 @@ export const DOSSIER_STATUS: L = {
   signe: ['Signé · à encaisser', 'warn'],
   creation_en_cours: ['En production', 'accent'],
   livre: ['Livré', 'ok'],
+  annule: ['Annulé', 'neutral'],
   paiement_confirme: ['Paiement confirmé', 'info'],
   en_attente_validation: ['En attente de validation', 'warn'],
   modification_demandee: ['Modification demandée', 'danger'],

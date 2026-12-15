@@ -28,7 +28,7 @@ router.get('/', wrap(async (req, res) => {
   // ───── Tâches ─────
   const seeTasks = manager || PRODUCTION.includes(u.role) || u.role === 'charge_clientele';
   if (seeTasks) {
-    const where = ['t.due_date BETWEEN ? AND ?'];
+    const where = ['t.due_date BETWEEN ? AND ?', 't.paused=0'];
     const params = [from, to];
     if (u.role === 'charge_clientele' && !req.query.user_id) {
       where.push('EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=t.prospect_id AND ca.user_id=?)'); params.push(u.id);
@@ -73,7 +73,7 @@ router.get('/', wrap(async (req, res) => {
   // ───── Échéances de paiement ─────
   const seeMoney = manager || u.role === 'recouvrement' || COMMERCIAL.includes(u.role);
   if (seeMoney) {
-    const where = ['d.payment_confirmed_at IS NOT NULL'];
+    const where = ['d.payment_confirmed_at IS NOT NULL', "d.status<>'annule'"];
     const params = [];
     // Un commercial suit les échéances des contrats qu'il a signés
     if (COMMERCIAL.includes(u.role) && u.role !== 'responsable_commercial') { where.push('d.signed_by=?'); params.push(u.id); }

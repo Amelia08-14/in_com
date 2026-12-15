@@ -89,6 +89,8 @@ CREATE TABLE offers (
 -- ───────────── Univers (prospects & clients) ─────────────
 CREATE TABLE prospects (
   id INT AUTO_INCREMENT PRIMARY KEY,
+  suspended_at DATETIME NULL,              -- suspendu : échéance impayée depuis plus de 7 jours
+  suspend_grace_until DATE NULL,           -- délai accordé à la réactivation
   name VARCHAR(160) NOT NULL,
   contact_name VARCHAR(120),
   specialty VARCHAR(120),
@@ -170,7 +172,7 @@ CREATE TABLE dossiers (
   service_type ENUM('abonnement','graphisme','photo_video','developpement','media_buying','evenementiel') NOT NULL DEFAULT 'abonnement',
   signed_by INT NULL,
   cc_id INT NULL,
-  status ENUM('signe','paiement_confirme','creation_en_cours','en_attente_validation','modification_demandee','livre','publie') NOT NULL DEFAULT 'signe',
+  status ENUM('signe','paiement_confirme','creation_en_cours','en_attente_validation','modification_demandee','livre','publie','annule') NOT NULL DEFAULT 'signe',
   payment_mode ENUM('bureau','terrain','virement') DEFAULT 'bureau',
   payment_status ENUM('en_attente','paye','non_paye') NOT NULL DEFAULT 'en_attente',
   payment_plan VARCHAR(10) NULL,           -- complet, mensuel, acompte
@@ -322,6 +324,7 @@ CREATE TABLE tasks (
   due_date DATE NOT NULL,
   status ENUM('a_faire','en_cours','validation_technique','validation_client','modification_demandee','validee','publiee') NOT NULL DEFAULT 'a_faire',
   progress TINYINT NOT NULL DEFAULT 0,     -- avancement déclaré par l'intervenant, en %
+  paused TINYINT(1) NOT NULL DEFAULT 0,    -- gelée : client suspendu ou contrat annulé (suspension.js)
   modif_count INT NOT NULL DEFAULT 0,
   reassigned_from INT NULL,
   last_note VARCHAR(500),

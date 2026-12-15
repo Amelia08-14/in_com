@@ -733,3 +733,8 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
 .split-line { display: flex; gap: 8px; align-items: center; font-size: 14px; padding: 4px 0; }
 .split-preview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px; }
 .split-preview > div { display: grid; gap: 2px; padding: 10px 12px; border-radius: 10px; background: var(--info-soft); font-size: 14px; }
+
+/* Client suspendu, contrat annulé */
+.suspend-bar { display: grid; gap: 10px; min-width: 0; }
+.suspend-bar small { color: var(--muted); }
+.suspend-actions { display: flex; gap: 8px; flex-wrap: wrap; }

@@ -124,7 +124,7 @@ router.post('/orders/:id/paid', allow('recouvrement'), wrap(async (req, res) => 
   const o = await one('SELECT o.*, s.name AS service, p.client_user_id FROM orders o JOIN services s ON s.id=o.service_id JOIN prospects p ON p.id=o.prospect_id WHERE o.id=?', [req.params.id]);
   if (!o || o.status !== 'recouvrement') throw new HttpError(400, 'Commande non encaissable');
   await q("UPDATE orders SET status='payee' WHERE id=?", [o.id]);
-  const dossier = await one("SELECT id FROM dossiers WHERE prospect_id=? AND status<>'signe' ORDER BY id DESC LIMIT 1", [o.prospect_id]);
+  const dossier = await one("SELECT id FROM dossiers WHERE prospect_id=? AND status NOT IN ('signe','annule') ORDER BY id DESC LIMIT 1", [o.prospect_id]);
   const taskId = await createServiceTask({ prospectId: o.prospect_id, dossierId: dossier?.id, label: o.service, quantity: o.quantity, byUserId: req.user.id, origin: 'Extra' });
   if (taskId) {
     await q('UPDATE orders SET task_id=? WHERE id=?', [taskId, o.id]);
