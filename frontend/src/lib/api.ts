@@ -72,7 +72,7 @@ export const fmtDate = (s?: string | null, withTime = false) => {
 export const fmtDA = (n?: number | null) => (n == null ? '—' : `${Number(n).toLocaleString('fr-FR')} DA`);
 
 // ───────── Documents du client (fichiers déposés dans le CRM) ─────────
-export type FileRow = { id: number; name: string; category: string; doc_type?: string | null; mime?: string; size: number; created_at?: string; uploaded_by?: number; uploaded_by_name?: string; uploaded_by_role?: string };
+export type FileRow = { id: number; name: string; category: string; doc_type?: string | null; mime?: string; size: number; url?: string | null; created_at?: string; uploaded_by?: number; uploaded_by_name?: string; uploaded_by_role?: string };
 
 // Dépôt d'un fichier : envoyé tel quel, son nom et sa catégorie dans l'adresse (25 Mo maximum)
 export async function uploadFile(file: File, o: { prospect_id?: number | null; dossier_id?: number | null; category?: string; doc_type?: string } = {}): Promise<FileRow> {
@@ -90,6 +90,7 @@ export async function uploadFile(file: File, o: { prospect_id?: number | null; d
 
 // Ouverture d'un document : téléchargé avec la session, puis affiché (images, PDF) ou enregistré
 export async function openFile(f: FileRow) {
+  if (f.url) { window.open(f.url, '_blank', 'noopener,noreferrer'); return; }
   const w = typeof window !== 'undefined' && /image|pdf/.test(f.mime || '') ? window.open('', '_blank') : null;
   const res = await fetch(`${API_URL}/files/${f.id}/download`, { headers: { Authorization: `Bearer ${getToken()}` } });
   if (!res.ok) { w?.close(); throw new Error((await res.json().catch(() => ({}))).error || 'Document indisponible'); }

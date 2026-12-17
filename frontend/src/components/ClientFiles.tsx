@@ -11,16 +11,16 @@ export const FILE_CATEGORIES: [string, string][] = [
   ['charte', 'Charte graphique'], ['logo', 'Logos'], ['photo', 'Photos et visuels'], ['contrat', 'Contrat et documents officiels'],
   ['administratif', 'Dossier administratif'], ['document', 'Autres documents'],
 ];
-const LABEL = Object.fromEntries(FILE_CATEGORIES);
+const LABEL: Record<string, string> = { ...Object.fromEntries(FILE_CATEGORIES), lien: 'Liens (Drive, Instagram…)' };
 
 function FileItem({ f, canDelete, onDelete }: { f: FileRow; canDelete: boolean; onDelete: () => void }) {
   const toast = useToast();
-  const icon = /image/.test(f.mime || '') ? 'IMG' : /pdf/.test(f.mime || '') ? 'PDF' : (f.name.split('.').pop() || 'DOC').slice(0, 4).toUpperCase();
+  const icon = f.url ? 'LIEN' : /image/.test(f.mime || '') ? 'IMG' : /pdf/.test(f.mime || '') ? 'PDF' : (f.name.split('.').pop() || 'DOC').slice(0, 4).toUpperCase();
   return (
     <li className="file-item">
       <button type="button" className="file-open" onClick={() => openFile(f).catch((e) => toast(e.message, true))}>
         <span className="file-ico" aria-hidden="true">{icon}</span>
-        <span className="file-name"><b>{f.name}</b><small>{fmtSize(f.size)}{f.created_at ? ` · ${fmtDate(f.created_at)}` : ''}{f.uploaded_by_name ? ` · ${f.uploaded_by_role === 'client' ? 'déposé par le client' : f.uploaded_by_name}` : ''}</small></span>
+        <span className="file-name"><b>{f.name}</b><small>{f.url ? f.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40) : fmtSize(f.size)}{f.created_at ? ` · ${fmtDate(f.created_at)}` : ''}{f.uploaded_by_name ? ` · ${f.uploaded_by_role === 'client' ? 'déposé par le client' : f.uploaded_by_name}` : ''}</small></span>
       </button>
       {canDelete && <button type="button" className="btn btn-ghost btn-xs danger-text" onClick={onDelete}>Retirer</button>}
     </li>
@@ -66,7 +66,19 @@ export default function ClientFiles({ prospectId, dossierId, title = 'Documents 
   };
   // Le client dépose ses documents ; côté équipe, il faut connaître la fiche du client
   const canUpload = isClient || !!prospectId;
-  const groups = FILE_CATEGORIES.map(([k]) => [k, (files || []).filter((f) => f.category === k)] as const).filter(([, l]) => l.length);
+  const [link, setLink] = useState('');
+  const [linkName, setLinkName] = useState('');
+  const [linking, setLinking] = useState(false);
+  const sendLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLinking(true);
+    try {
+      await api('/files/links', { body: { prospect_id: isClient ? undefined : prospectId, url: link, name: linkName } });
+      toast('Lien ajouté'); setLink(''); setLinkName(''); reload();
+    } catch (err) { toast((err as Error).message, true); }
+    setLinking(false);
+  };
+  const groups = Object.keys(LABEL).map((k) => [k, (files || []).filter((f) => f.category === k)] as const).filter(([, l]) => l.length);
 
   return (
     <div className={`files-card ${compact ? 'compact' : ''}`}>
@@ -85,6 +97,17 @@ export default function ClientFiles({ prospectId, dossierId, title = 'Documents 
           </div>
         )}
       </div>
+      {canUpload && (
+        <form className="files-link" onSubmit={sendLink}>
+          <b>Ajouter un lien</b>
+          <small>Google Drive, WeTransfer, Instagram… Pratique pour vos vidéos et vos fichiers de plus de 25 Mo. Sur Drive, choisissez « Tous les utilisateurs disposant du lien ».</small>
+          <div className="files-add">
+            <input className="input" type="text" inputMode="url" autoCapitalize="none" value={link} onChange={(e) => setLink(e.target.value)} placeholder="Collez votre lien ici" aria-label="Lien" />
+            <input className="input" value={linkName} maxLength={120} onChange={(e) => setLinkName(e.target.value)} placeholder="Nom (facultatif)" aria-label="Nom du lien" />
+            <button className="btn btn-dark btn-sm" disabled={linking || !link.trim()}>{linking ? 'Envoi…' : 'Ajouter le lien'}</button>
+          </div>
+        </form>
+      )}
       {!path ? <p className="muted-line">Les documents s’ajoutent une fois la fiche du client créée.</p> : !files ? <p className="muted-line">Chargement…</p> : files.length === 0 ? (
         <p className="muted-line">{isClient ? 'Aucun document déposé pour l’instant. Ajoutez vos logos, votre charte graphique et vos photos : votre équipe les retrouve aussitôt.' : 'Aucun document déposé ici pour l’instant. Le client peut aussi les déposer depuis son espace.'}</p>
       ) : groups.map(([k, list]) => (

@@ -516,6 +516,14 @@ table.t td .sub, .card p .sub, .kv dd .sub { display: block; font-size: 12.5px; 
 .files-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .files-head h3 { margin: 0; font-size: 15px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .files-head p { margin: 3px 0 0; font-size: 13px; color: var(--muted); max-width: 560px; }
+.files-card, .files-group, .files-group ul, .file-item { min-width: 0; }
+.files-card, .files-group, .files-group ul { grid-template-columns: minmax(0, 1fr); }
+.file-item > .btn { flex-shrink: 0; }
+.file-name small { overflow-wrap: anywhere; }
+.files-link { display: grid; min-width: 0; gap: 6px; padding: 12px; border-radius: 12px; background: #f4f6fb; }
+.files-link b { font-size: 14px; }
+.files-link small { color: var(--muted); font-size: 13px; }
+.files-link .input { flex: 1; }
 .files-add { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .files-add .select, .files-add .input { height: 34px; width: auto; min-width: 170px; }
 .files-group { display: grid; gap: 4px; }

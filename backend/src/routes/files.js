@@ -12,6 +12,8 @@ const { notify, wrap, HttpError } = require('../util');
 const { ADMIN_DOCS, adminDocsState } = require('../flow');
 
 const DIR = path.resolve(process.env.UPLOAD_DIR || path.join(__dirname, '../../uploads'));
+// Un lien (Drive, WeTransfer, Instagram…) est une ligne de client_files : ce type, et l'adresse à la place du fichier
+const LINK = 'text/uri-list';
 const CATEGORIES = ['contrat', 'administratif', 'charte', 'logo', 'photo', 'document'];
 // Rôles qui voient tous les clients (et donc tous leurs documents)
 const ALL = ['admin', 'responsable_communication', 'responsable_commercial', 'responsable_technique', 'recouvrement', ...COMMERCIAL];
@@ -54,7 +56,8 @@ router.post('/', wrap(async (req, res) => {
   const rel = path.join(String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, '0'), `${crypto.randomBytes(16).toString('hex')}${ext}`);
   fs.mkdirSync(path.dirname(path.join(DIR, rel)), { recursive: true });
   fs.writeFileSync(path.join(DIR, rel), body);
-  const mime = String(req.query.type || '').slice(0, 120) || 'application/octet-stream';
+  const type = String(req.query.type || '').slice(0, 120);
+  const mime = type && type !== LINK ? type : 'application/octet-stream';
   const r = await q('INSERT INTO client_files (prospect_id, dossier_id, category, doc_type, name, mime, size, path, uploaded_by) VALUES (?,?,?,?,?,?,?,?,?)',
     [prospectId, dossierId, category, docType, name, mime, body.length, rel, req.user.id]);
 
@@ -76,6 +79,31 @@ router.post('/', wrap(async (req, res) => {
   res.json({ id: r.insertId, name, category, doc_type: docType, size: body.length, mime });
 }));
 
+// Lien déposé par le client ou par l'équipe : dossier Drive (vidéos, fichiers lourds), page ou publication Instagram…
+const linkName = (host) => (/(^|\.)(drive|docs)\.google\.com$/.test(host) ? 'Dossier Google Drive' : /(^|\.)instagram\.com$/.test(host) ? 'Lien Instagram'
+  : /(^|\.)(facebook\.com|fb\.watch)$/.test(host) ? 'Lien Facebook' : /(^|\.)(wetransfer\.com|we\.tl)$/.test(host) ? 'Envoi WeTransfer' : `Lien ${host.replace(/^www\./, '')}`);
+router.post('/links', wrap(async (req, res) => {
+  let prospectId = Number(req.body?.prospect_id) || null;
+  if (req.user.role === 'client') prospectId = (await one('SELECT id FROM prospects WHERE client_user_id=? ORDER BY id LIMIT 1', [req.user.id]))?.id || null;
+  if (!prospectId) throw new HttpError(400, 'Client manquant');
+  if (!(await canAccess(req.user, prospectId))) throw new HttpError(403, 'Vous ne suivez pas ce client');
+  let raw = String(req.body?.url || '').trim();
+  if (raw && !/^[a-z][a-z0-9+.-]*:/i.test(raw)) raw = `https://${raw}`;
+  let u = null;
+  try { u = new URL(raw); } catch { /* adresse illisible : refusée ci-dessous */ }
+  if (!u || !['http:', 'https:'].includes(u.protocol) || !/\.[a-z]{2,}$/i.test(u.hostname) || u.username) throw new HttpError(400, 'Collez un lien complet, par exemple https://drive.google.com/…');
+  if (u.href.length > 255) throw new HttpError(400, 'Ce lien est trop long : copiez le lien de partage court');
+  if (await one('SELECT id FROM client_files WHERE prospect_id=? AND mime=? AND path=?', [prospectId, LINK, u.href])) throw new HttpError(409, 'Ce lien est déjà dans vos documents');
+  const name = String(req.body?.name || '').trim().slice(0, 120) || linkName(u.hostname.toLowerCase());
+  const r = await q("INSERT INTO client_files (prospect_id, category, name, mime, size, path, uploaded_by) VALUES (?, 'lien', ?, ?, 0, ?, ?)", [prospectId, name, LINK, u.href, req.user.id]);
+  if (req.user.role === 'client') {
+    const team = await q('SELECT DISTINCT user_id FROM client_assignments WHERE prospect_id=?', [prospectId]);
+    const p = await one('SELECT name FROM prospects WHERE id=?', [prospectId]);
+    await notify(team.map((t) => t.user_id), `${p?.name} a ajouté un lien : ${name}`, '/dashboard/clients');
+  }
+  res.json({ id: r.insertId, name, url: u.href });
+}));
+
 router.get('/', wrap(async (req, res) => {
   let prospectId = Number(req.query.prospect_id) || null;
   // Le client voit ses propres documents sans connaître l'identifiant de sa fiche
@@ -83,8 +111,8 @@ router.get('/', wrap(async (req, res) => {
   if (!prospectId) return res.json([]);
   if (!(await canAccess(req.user, prospectId))) throw new HttpError(403, 'Vous ne suivez pas ce client');
   res.json(await q(
-    `SELECT f.id, f.category, f.doc_type, f.name, f.mime, f.size, f.dossier_id, f.created_at, u.name AS uploaded_by_name, u.role AS uploaded_by_role, f.uploaded_by
-     FROM client_files f LEFT JOIN users u ON u.id=f.uploaded_by WHERE f.prospect_id=? ORDER BY FIELD(f.category,'contrat','administratif','charte','logo','photo','document'), f.created_at DESC`, [prospectId]));
+    `SELECT f.id, f.category, f.doc_type, f.name, f.mime, f.size, IF(f.mime='text/uri-list', f.path, NULL) AS url, f.dossier_id, f.created_at, u.name AS uploaded_by_name, u.role AS uploaded_by_role, f.uploaded_by
+     FROM client_files f LEFT JOIN users u ON u.id=f.uploaded_by WHERE f.prospect_id=? ORDER BY FIELD(f.category,'contrat','administratif','charte','logo','photo','document','lien'), f.created_at DESC`, [prospectId]));
 }));
 
 // Dossier administratif : pièces attendues (selon entreprise ou particulier), déposées et manquantes
@@ -154,6 +182,7 @@ router.get('/:id/download', wrap(async (req, res) => {
   if (!f) throw new HttpError(404, 'Document introuvable');
   const mine = !f.prospect_id && f.uploaded_by === req.user.id;
   if (!mine && !(await canAccess(req.user, f.prospect_id))) throw new HttpError(403, 'Accès refusé');
+  if (f.mime === LINK) throw new HttpError(400, 'Ceci est un lien : ouvrez-le directement');
   const full = path.join(DIR, f.path);
   if (!full.startsWith(DIR) || !fs.existsSync(full)) throw new HttpError(404, 'Fichier absent du serveur');
   const inline = INLINE.includes(f.mime);
@@ -170,7 +199,7 @@ router.delete('/:id', wrap(async (req, res) => {
   const manager = ['admin', 'responsable_communication', 'responsable_commercial', 'responsable_technique'].includes(req.user.role);
   if (f.uploaded_by !== req.user.id && !manager) throw new HttpError(403, 'Seule la personne qui l’a déposé, ou un responsable, peut le supprimer');
   await q('DELETE FROM client_files WHERE id=?', [f.id]);
-  fs.rm(path.join(DIR, f.path), { force: true }, () => {});
+  if (f.mime !== LINK) fs.rm(path.join(DIR, f.path), { force: true }, () => {});
   res.json({ ok: true });
 }));
 
