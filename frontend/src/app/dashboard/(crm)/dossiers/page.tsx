@@ -377,6 +377,16 @@ function PaymentsCard({ d, canCash, onDone }: { d: any; canCash: boolean; onDone
   // Montant proposé : ce qui est dû aujourd'hui (retards compris), sinon la prochaine échéance
   const [amount, setAmount] = useState<any>(b?.due_now || b?.next?.rest || rest);
   const [mode, setMode] = useState(d.payment_mode || 'bureau');
+  // Contrat de plusieurs mois : payé chaque mois ou en une fois, modifiable si l'équipe s'est trompée au premier paiement
+  const months = Number(d.engagement_months) || 1;
+  const monthly = Number(d.offer?.price_month) || 0;
+  const plan = d.payment_plan || (months > 1 ? 'mensuel' : 'complet');
+  const changePlan = (next: 'mensuel' | 'complet') => {
+    const text = next === 'mensuel'
+      ? `${d.client_name} paie chaque mois ? Le contrat passe à ${months} échéances de ${fmtDA(monthly)}, une par mois depuis le premier paiement (${fmtDate(d.payment_confirmed_at)}). Le prix et les encaissements ne changent pas.`
+      : `${d.client_name} paie tout le contrat en une fois ? Le reste (${fmtDA(rest)}) sera dû tout de suite et compté en retard.`;
+    if (confirm(text)) run(() => api(`/dossiers/${d.id}/payment-plan`, { method: 'PUT', body: { plan: next } }), next === 'mensuel' ? 'Le client paie chaque mois' : 'Le contrat se paie en une fois', onDone);
+  };
   return (
     <div className="card">
       <h2>Échéancier et encaissements {b && <Badge map={BILL_STATE} value={b.state} />}</h2>
@@ -386,6 +396,13 @@ function PaymentsCard({ d, canCash, onDone }: { d: any; canCash: boolean; onDone
         {b?.state !== 'en_retard' && b?.next && <span className="sub">Prochaine échéance : {fmtDA(b.next.rest)} le {fmtDate(b.next.due_date)}</span>}
         {b?.engagement_over && <span className="sub" style={{ color: 'var(--warn)' }}>Engagement terminé le {fmtDate(b.engagement_end)} : proposez le renouvellement.</span>}
       </p>
+      {canCash && months > 1 && monthly > 0 && rest > 0 && (
+        <div className="plan-line">
+          <span>Paiement du contrat : <b>{{ mensuel: 'chaque mois', complet: 'en une fois', acompte: 'acompte puis solde' }[plan as string] || plan}</b></span>
+          {plan !== 'mensuel' && <button type="button" className={`btn btn-sm ${b?.late_count > 0 ? 'btn-primary' : 'btn-ghost'}`} onClick={() => changePlan('mensuel')}>Passer à un paiement chaque mois</button>}
+          {plan === 'mensuel' && <button type="button" className="btn btn-ghost btn-sm" onClick={() => changePlan('complet')}>Passer en une fois</button>}
+        </div>
+      )}
       <Schedule b={b} />
       {d.payments?.length > 0 && (
         <details style={{ marginTop: 10 }}>
@@ -527,7 +544,7 @@ function DossierModal({ id, onClose, onDone, onOpen }: { id: number; onClose: ()
           <Schedule b={d.billing} />
         </div>
       )}
-      {d.status !== 'signe' && me.role !== 'client' && <PaymentsCard d={d} canCash={CASHIERS.includes(me.role) && d.status !== 'annule'} onDone={done} key={`${d.paid_total}-${d.contract_total}`} />}
+      {d.status !== 'signe' && me.role !== 'client' && <PaymentsCard d={d} canCash={CASHIERS.includes(me.role) && d.status !== 'annule'} onDone={done} key={`${d.paid_total}-${d.contract_total}-${d.payment_plan}`} />}
       </div>
 
       {isResp && d.status !== 'signe' && (

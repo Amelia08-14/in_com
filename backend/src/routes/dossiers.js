@@ -353,6 +353,31 @@ router.post('/:id/payments', allow(...CASHIERS), wrap(async (req, res) => {
   res.json({ ok: true, rest, reactivated, billing: await billingFor(d.id) });
 }));
 
+// Un contrat enregistré « en une fois » alors que le client paie chaque mois (ou l'inverse) : seules les dates
+// des échéances changent, jamais le prix ni les encaissements.
+router.put('/:id/payment-plan', allow(...CASHIERS), wrap(async (req, res) => {
+  const d = await getDossier(req.params.id);
+  const plan = req.body?.plan;
+  if (!['mensuel', 'complet'].includes(plan)) throw new HttpError(400, 'Choisissez un paiement chaque mois ou en une fois');
+  if (d.status === 'annule') throw new HttpError(400, 'Contrat annulé : rétablissez-le avant de le modifier');
+  if (!d.payment_confirmed_at) throw new HttpError(400, 'Confirmez d’abord le premier paiement');
+  const months = Number(d.engagement_months) || 1;
+  if (plan === 'mensuel') {
+    if (months < 2) throw new HttpError(400, 'Précisez d’abord une période d’engagement de plusieurs mois');
+    const o = d.offer_id ? await one('SELECT price_month FROM offers WHERE id=?', [d.offer_id]) : null;
+    if (!Number(o?.price_month)) throw new HttpError(400, 'Ce dossier n’a pas de formule mensuelle');
+  }
+  if (plan === (d.payment_plan || (months > 1 ? 'mensuel' : 'complet'))) return res.json({ ok: true, billing: await billingFor(d.id) });
+  await q('UPDATE dossiers SET payment_plan=? WHERE id=?', [plan, d.id]);
+  // Les factures suivent le nouvel échéancier
+  await q('DELETE FROM dossier_invoices WHERE dossier_id=?', [d.id]);
+  await syncInvoices(d.id);
+  await log(d.id, req.user.id, d.status, plan === 'mensuel' ? 'Paiement du contrat : chaque mois' : 'Paiement du contrat : en une fois');
+  // Le retard venait du plan de paiement : le client suspendu repart aussitôt
+  const reactivated = await review(d.prospect_id, req.user.id);
+  res.json({ ok: true, reactivated, billing: await billingFor(d.id) });
+}));
+
 router.delete('/:id/payments/:pid', allow(...CASHIERS), wrap(async (req, res) => {
   const p = await one('SELECT * FROM dossier_payments WHERE id=? AND dossier_id=?', [req.params.pid, req.params.id]);
   if (!p) throw new HttpError(404, 'Encaissement introuvable');

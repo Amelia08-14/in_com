@@ -748,4 +748,5 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
 /* Client suspendu, contrat annulé */
 .suspend-bar { display: grid; gap: 10px; min-width: 0; }
 .suspend-bar small { color: var(--muted); }
+.plan-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px; margin-bottom: 10px; border-radius: 10px; background: var(--info-soft); font-size: 14px; }
 .suspend-actions { display: flex; gap: 8px; flex-wrap: wrap; }
