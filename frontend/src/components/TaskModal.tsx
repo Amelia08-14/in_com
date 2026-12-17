@@ -19,7 +19,7 @@ const ACTION_LABEL: Record<string, string> = {
 function taskStep(t: any, me: any): Step {
   const mine = t.assigned_to === me.id;
   const by = t.assigned_name || 'le créateur';
-  if (t.paused) return { tone: 'wait', title: 'Tâche gelée', you: 'Le client est suspendu pour retard de paiement, ou son contrat est annulé.', then: 'elle reprend quand un responsable réactive le client dans son dossier.' };
+  if (t.paused) return { tone: 'wait', title: 'Tâche gelée', you: 'Le client est suspendu (retard de paiement, pas de réponse ou contenus non reçus), ou son contrat est annulé.', then: 'elle reprend quand un responsable réactive le client dans son dossier.' };
   switch (t.status) {
     case 'a_faire': case 'en_cours':
       return mine ? { title: 'Réaliser et envoyer', you: 'Réalisez le contenu, puis collez le lien du fichier et cliquez « Ajouter ».', then: 'le responsable technique valide ou demande une modification.' }

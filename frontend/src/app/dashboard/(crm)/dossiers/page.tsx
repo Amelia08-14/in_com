@@ -10,7 +10,7 @@ import EditorialCalendar from '@/components/EditorialCalendar';
 import AdminDocs from '@/components/AdminDocs';
 import JournalBox, { dayStr } from '@/components/Journal';
 import { AddPrestation, SplitCard } from '@/components/Prestation';
-import SuspendBar from '@/components/Suspension';
+import SuspendBar, { SuspendClient } from '@/components/Suspension';
 import CustomOffer, { ServiceLines } from '@/components/CustomOffer';
 import ClientFiles from '@/components/ClientFiles';
 import ClientAccess from '@/components/ClientAccess';
@@ -249,10 +249,14 @@ function dossierStep(d: any, me: any): Step {
   const isResp = ['responsable_communication', 'admin'].includes(role);
   const signer = d.signed_by_name || 'le commercial';
   if (d.status === 'annule') return { tone: 'done', title: 'Contrat annulé', you: 'Ce contrat est arrêté : plus de tâches ni d’échéances. Son historique et ses encaissements sont conservés.' };
+  if (role === 'client' && d.pause?.manual) return { title: 'Votre production est en pause', you: `${d.pause.why} ${d.pause.todo}`, then: 'nous relançons votre production.' };
+  if (d.suspended_at && d.suspend_reason) {
+    return { title: 'Client suspendu', you: `${d.suspend_reason} : toutes ses tâches sont gelées depuis le ${fmtDate(d.suspended_at).replace(/\.$/, '')}.${d.billing?.late_amount ? ` Il a aussi ${fmtDA(d.billing.late_amount)} en retard de paiement.` : ''}`, then: 'elles reviennent quand un responsable réactive le client.' };
+  }
   if (d.suspended_at) {
     const due = d.billing?.late_amount ? `${fmtDA(d.billing.late_amount)} en retard de paiement sur ce contrat` : 'Une autre prestation de ce client est en retard de paiement';
     if (role === 'client') return { title: 'Production en pause', you: `${d.billing?.late_amount ? `Une échéance de ${fmtDA(d.billing.late_amount)} est en retard` : 'Une échéance est en retard'}. Réglez-la ou contactez-nous.`, then: 'votre production reprend aussitôt.' };
-    return { title: 'Client suspendu', you: `${due} : toutes ses tâches sont gelées depuis le ${fmtDate(d.suspended_at)}.`, then: 'elles reviennent dès que le retard est encaissé, ou si un responsable réactive le client.' };
+    return { title: 'Client suspendu', you: `${due} : toutes ses tâches sont gelées depuis le ${fmtDate(d.suspended_at).replace(/\.$/, '')}.`, then: 'elles reviennent dès que le retard est encaissé, ou si un responsable réactive le client.' };
   }
   if (d.status === 'signe') {
     if (role === 'client') return { tone: 'wait', title: 'Paiement attendu', you: 'Dès réception de votre paiement, votre équipe IN COM est attribuée et la production démarre.' };
@@ -458,6 +462,7 @@ function DossierModal({ id, onClose, onDone, onOpen }: { id: number; onClose: ()
   const isResp = ['responsable_communication', 'admin'].includes(me.role);
   const { data: staff } = useData<any[]>(isResp ? '/users?role=charge_clientele,graphiste,community_manager,photographe,developpeur,media_buyer' : null);
   const done = () => { reload(); onDone(); };
+  const [suspending, setSuspending] = useState(false);
   const [adding, setAdding] = useState(false);
 
   // En cas d'erreur, le message de l'API s'affiche au lieu d'un chargement sans fin
@@ -483,11 +488,13 @@ function DossierModal({ id, onClose, onDone, onOpen }: { id: number; onClose: ()
       {(canEdit || d.siblings?.length > 0) && (
         <div className="presta-bar">
           {canEdit && <button type="button" className="btn btn-dark btn-sm" onClick={() => setAdding(true)}>+ Ajouter une prestation</button>}
+          {canEdit && !d.suspended_at && d.status !== 'annule' && <button type="button" className="btn btn-ghost btn-sm danger-text" onClick={() => setSuspending(true)}>Suspendre le client</button>}
           {d.siblings?.length > 0 && <span className="presta-links"><small>Autres prestations de ce client :</small>{d.siblings.map((s: any) => (
             <button type="button" key={s.id} className="chip-btn" onClick={() => onOpen(s.id)}>{s.offer || s.items_label || SERVICE_TYPE[s.service_type]}{s.contract_no && me.role !== 'client' ? ` · N° ${s.contract_no}` : ''}</button>
           ))}</span>}
         </div>
       )}
+      {suspending && <SuspendClient client={{ id: d.prospect_id, name: d.client_name }} onClose={() => setSuspending(false)} onDone={done} />}
       {adding && <AddPrestation client={{ id: d.prospect_id, name: d.client_name }} onClose={() => setAdding(false)} onDone={(nid) => { onDone(); onOpen(nid); }} />}
       <dl className="kv">
         <dt>Contrat</dt><dd>{d.contract_no ? <b>N° {d.contract_no}</b> : <span className="badge warn">N° à saisir</span>}</dd>
@@ -582,7 +589,7 @@ export default function Dossiers() {
                 <tr key={d.id} className="click" onClick={() => setOpen(d.id)}>
                   <td>{d.contract_no ? <b>{d.contract_no}</b> : <span className="sub">—</span>}</td>
                   <td><b>{d.client_name}</b><span className="sub">{SERVICE_TYPE[d.service_type]}</span>{upcoming(d) && <span className="badge info">Lancement le {fmtDate(d.launch_date)}</span>}</td>
-                  <td>{suspended(d) ? <span className="badge danger">Suspendu</span> : <Badge map={DOSSIER_STATUS} value={d.status} />}</td>
+                  <td>{suspended(d) ? <><span className="badge danger">{d.pause ? 'En pause' : 'Suspendu'}</span><span className="sub">{d.pause ? d.pause.why : d.suspend_reason || 'Retard de paiement'}</span></> : <Badge map={DOSSIER_STATUS} value={d.status} />}</td>
                   <td>{d.offer || d.items_label || '—'}<span className="sub">{fmtDA(d.amount)}</span></td>
                   <td>{d.status === 'signe' || !d.billing ? <Badge map={PAYMENT_STATUS} value={d.payment_status || 'en_attente'} /> : <Badge map={BILL_STATE} value={d.billing.state} />}
                     {d.billing?.state === 'en_retard' ? <span className="sub" style={{ color: 'var(--danger)' }}>{fmtDA(d.billing.late_amount)} en retard</span>

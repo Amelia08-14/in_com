@@ -620,7 +620,7 @@ router.get('/dashboard', wrap(async (req, res) => {
     const billing = await lateSummary();
     add('Paiements en retard', billing.late_count, billing.late_count ? `${billing.late_amount.toLocaleString('fr-FR')} DA à relancer` : 'aucune échéance passée impayée', billing.late_count ? 'warn' : null, '/dashboard/dossiers?status=retard');
     const suspended = await count('SELECT COUNT(*) n FROM prospects WHERE suspended_at IS NOT NULL');
-    if (suspended) add('Clients suspendus', suspended, 'un encaissement les réactive', 'warn', '/dashboard/dossiers?status=suspendu');
+    if (suspended) add('Clients suspendus', suspended, 'retard de paiement ou client sans réponse', 'warn', '/dashboard/dossiers?status=suspendu');
     add('Échéances du mois', billing.month_due.toLocaleString('fr-FR') + ' DA', `${billing.month_paid.toLocaleString('fr-FR')} DA déjà encaissés`, 'accent', '/dashboard/planning');
     add('Commandes à encaisser', await count("SELECT COUNT(*) n FROM orders WHERE status='recouvrement'"), null, 'accent');
     add('Montant à encaisser', (await count("SELECT COALESCE(SUM(price),0) n FROM orders WHERE status='recouvrement'")).toLocaleString('fr-FR') + ' DA');
@@ -642,7 +642,9 @@ router.get('/dashboard', wrap(async (req, res) => {
         b.state === 'en_retard' ? `${b.late_amount.toLocaleString('fr-FR')} DA` : b.next ? `${b.next.rest.toLocaleString('fr-FR')} DA` : 'Soldé',
         b.next ? `le ${b.next.due_date.split('-').reverse().join('/')}${last.contract_no ? ` · contrat N° ${last.contract_no}` : ''}` : null, b.state === 'en_retard' ? 'warn' : null, '/espace-client/projets');
     }
-    return send({ kpis, client: p });
+    const pause = require('../suspension').pauseFor(await one('SELECT suspended_at, suspend_reason FROM prospects WHERE client_user_id=? AND suspended_at IS NOT NULL LIMIT 1', [id]));
+    delete p.suspend_reason;
+    return send({ kpis, client: p, pause });
   }
   // Production (graphiste, photographe, développeur, media buyer)
   add('À faire aujourd’hui', await count("SELECT COUNT(*) n FROM tasks WHERE paused=0 AND assigned_to=? AND due_date<=CURDATE() AND status IN ('a_faire','en_cours','modification_demandee')", [id]), 'retards compris', 'accent', '/dashboard/taches');

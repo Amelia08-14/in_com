@@ -1,6 +1,7 @@
 // Suspension pour retard de paiement : au-delà de 7 jours de retard sur une échéance, le client est suspendu
 // et toutes ses tâches sont gelées. Il repart dès que le retard est réglé, ou quand un responsable le réactive
-// (avec une date limite de paiement). Un contrat annulé garde son historique, ses tâches restent gelées.
+// (avec une date limite de paiement). Un responsable peut aussi suspendre un client qui ne répond pas ou n'envoie pas
+// ses contenus : seul un responsable le réactive alors, jamais un encaissement. Un contrat annulé garde son historique, ses tâches restent gelées.
 const { q, one } = require('./db');
 const { notify, notifyRole, ymd, isWorkday, HttpError } = require('./util');
 const { BILLING_COLS, billing } = require('./billing');
@@ -63,11 +64,44 @@ async function suspendLate(today = ymd()) {
   return n;
 }
 
+// Ce que le client lit : pourquoi sa production est en pause et quoi faire pour la relancer
+const WHY = {
+  'Ne répond pas': ['Nous n’avons pas eu de réponse à nos messages.', 'Répondez-nous depuis Support ou par téléphone.'],
+  'N’a pas envoyé ses contenus': ['Nous n’avons pas encore reçu vos contenus (photos, vidéos, textes…).', 'Déposez-les dans « Mes documents », puis prévenez-nous.'],
+};
+function pauseFor(p) {
+  if (!p?.suspended_at) return null;
+  const [why, todo] = !p.suspend_reason ? ['Une échéance de paiement est en retard.', 'Réglez-la ou contactez-nous.']
+    : WHY[p.suspend_reason] || [/[.!?…]$/.test(p.suspend_reason) ? p.suspend_reason : `${p.suspend_reason}.`, 'Contactez-nous depuis Support ou par téléphone.'];
+  return { why, todo, manual: !!p.suspend_reason };
+}
+
+// Suspension décidée par un responsable : client injoignable, contenus non reçus…
+async function suspendByHand(prospectId, userId, reason, today = ymd()) {
+  const p = await one('SELECT id, name, client_user_id, suspended_at FROM prospects WHERE id=?', [prospectId]);
+  if (!p) throw new HttpError(404, 'Client introuvable');
+  const dossiers = await q("SELECT id, status, signed_by FROM dossiers WHERE prospect_id=? AND status<>'annule'", [p.id]);
+  if (!dossiers.length) throw new HttpError(400, 'Ce client n’a aucun contrat en cours');
+  const r = await q('UPDATE prospects SET suspended_at=?, suspend_reason=?, suspend_grace_until=NULL WHERE id=? AND suspended_at IS NULL', [`${today} ${new Date().toTimeString().slice(0, 8)}`, reason, p.id]);
+  if (!r.affectedRows) throw new HttpError(409, `${p.name} est déjà suspendu`);
+  await syncPaused(p.id);
+  for (const d of dossiers) await log(d.id, userId, d.status, `Client suspendu : ${reason}. Ses tâches sont gelées.`);
+  if (p.client_user_id) {
+    const { why, todo } = pauseFor({ suspended_at: today, suspend_reason: reason });
+    await notify(p.client_user_id, `Votre production est en pause. ${why} ${todo}`, '/espace-client/projets');
+  }
+  const others = (ids) => ids.filter((id) => id !== userId);
+  const bosses = await q("SELECT id FROM users WHERE active=1 AND (role IN ('responsable_communication','recouvrement','admin') OR FIND_IN_SET('responsable_communication', extra_roles) OR FIND_IN_SET('recouvrement', extra_roles))");
+  const told = [...new Set([...bosses.map((b) => b.id), ...dossiers.map((d) => d.signed_by)].filter(Boolean))];
+  await notify(others(told), `${p.name} est suspendu : ${reason}. Réactivez-le dans son dossier quand il revient vers vous.`, '/dashboard/dossiers?status=suspendu');
+  await notify(others((await teamOf(p.id)).filter((id) => !told.includes(id))), `${p.name} est suspendu (${reason}) : ses tâches sont en pause, elles reviendront à sa réactivation.`, '/dashboard/taches');
+}
+
 // Réactivation : les échéances des tâches non rendues sont décalées de la durée de la suspension
 async function release(prospectId, userId, { until = null, why, today = ymd() }) {
-  const p = await one('SELECT id, name, suspended_at FROM prospects WHERE id=?', [prospectId]);
+  const p = await one('SELECT id, name, client_user_id, suspended_at, suspend_reason FROM prospects WHERE id=?', [prospectId]);
   if (!p?.suspended_at) return false;
-  const r = await q('UPDATE prospects SET suspended_at=NULL, suspend_grace_until=? WHERE id=? AND suspended_at IS NOT NULL', [until, p.id]);
+  const r = await q('UPDATE prospects SET suspended_at=NULL, suspend_reason=NULL, suspend_grace_until=? WHERE id=? AND suspended_at IS NOT NULL', [until, p.id]);
   if (!r.affectedRows) return false;
   const gap = Math.max(0, Math.round((noon(today) - noon(p.suspended_at)) / DAY_MS));
   if (gap) {
@@ -83,6 +117,8 @@ async function release(prospectId, userId, { until = null, why, today = ymd() })
   const note = `Client réactivé : ${why}${until ? ` · à régler avant le ${fr(until)}` : ''}${gap ? ` · échéances des tâches décalées de ${gap} jour${gap > 1 ? 's' : ''}` : ''}`;
   for (const d of await q("SELECT id, status FROM dossiers WHERE prospect_id=? AND status NOT IN ('signe','annule')", [p.id])) await log(d.id, userId, d.status, note);
   await notifyRole(['responsable_communication', 'recouvrement'], `${p.name} est réactivé : ${why}${until ? `, à régler avant le ${fr(until)}` : ''}.`, '/dashboard/dossiers');
+  // Seul un client prévenu de la pause est prévenu de la reprise
+  if (p.client_user_id && p.suspend_reason) await notify(p.client_user_id, 'Votre production reprend. Merci pour votre retour !', '/espace-client/projets');
   await notify(await teamOf(p.id), `${p.name} est réactivé : ses tâches sont de nouveau dans votre liste.`, '/dashboard/taches');
   return true;
 }
@@ -90,16 +126,23 @@ async function release(prospectId, userId, { until = null, why, today = ymd() })
 // Après un encaissement ou une correction : plus aucun retard de plus de 7 jours → le client repart tout seul
 async function review(prospectId, userId = null, today = ymd()) {
   await syncPaused(prospectId);
-  const p = await one('SELECT suspended_at FROM prospects WHERE id=?', [prospectId]);
+  const p = await one('SELECT suspended_at, suspend_reason FROM prospects WHERE id=?', [prospectId]);
+  if (p?.suspend_reason) {
+    // Suspendu par un responsable : payer ne suffit pas. Sans aucun contrat restant, la suspension n'a plus d'objet.
+    if (await one("SELECT id FROM dossiers WHERE prospect_id=? AND status<>'annule' LIMIT 1", [prospectId])) return false;
+    await q('UPDATE prospects SET suspended_at=NULL, suspend_reason=NULL WHERE id=?', [prospectId]);
+    await syncPaused(prospectId);
+    return false;
+  }
   if (!p?.suspended_at || (await overdue(prospectId, today)).length) return false;
   return release(prospectId, userId, { why: 'plus de retard de paiement', today });
 }
 
 // Refuse une action de production sur un client suspendu ou un contrat annulé
 async function assertActive(prospectId, dossierId = null) {
-  const p = await one('SELECT name, suspended_at FROM prospects WHERE id=?', [prospectId]);
-  if (p?.suspended_at) throw new HttpError(409, `${p.name} est suspendu pour retard de paiement : réactivez-le d’abord dans son dossier`);
+  const p = await one('SELECT name, suspended_at, suspend_reason FROM prospects WHERE id=?', [prospectId]);
+  if (p?.suspended_at) throw new HttpError(409, `${p.name} est suspendu (${p.suspend_reason || 'retard de paiement'}) : réactivez-le d’abord dans son dossier`);
   if (dossierId && (await one("SELECT id FROM dossiers WHERE id=? AND status='annule'", [dossierId]))) throw new HttpError(409, 'Ce contrat est annulé : rétablissez-le d’abord dans son dossier');
 }
 
-module.exports = { LIMIT_DAYS, addDays, overdue, syncPaused, suspendLate, release, review, assertActive };
+module.exports = { LIMIT_DAYS, addDays, overdue, syncPaused, suspendLate, suspendByHand, pauseFor, release, review, assertActive };

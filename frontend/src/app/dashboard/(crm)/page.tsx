@@ -6,6 +6,7 @@ import { Kpi, useData, Empty } from '@/components/ui';
 import { useMe } from '@/lib/me';
 import { fmtDate } from '@/lib/api';
 import { DOSSIER_STATUS, ROLE_LABELS } from '@/lib/labels';
+import NextStep from '@/components/NextStep';
 import AdminDashboard from '@/components/AdminDashboard';
 
 
@@ -57,6 +58,12 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {data?.pause && (
+        <div style={{ marginBottom: 18 }}><NextStep step={{ title: 'Votre production est en pause', you: `${data.pause.why} ${data.pause.todo}`, then: 'nous relançons votre production.' }}>
+          <Link className="btn btn-primary btn-sm" href="/espace-client/support">Nous répondre</Link>
+          <Link className="btn btn-ghost btn-sm" href={data.pause.manual ? '/espace-client/documents' : '/espace-client/projets'}>{data.pause.manual ? 'Mes documents' : 'Voir mes échéances'}</Link>
+        </NextStep></div>
+      )}
       {data?.kpis && (
         <div className="kpis">
           {data.kpis.map((k: any) => k.link

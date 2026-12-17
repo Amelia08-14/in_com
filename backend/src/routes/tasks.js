@@ -437,9 +437,10 @@ router.get('/quotas', wrap(async (req, res) => {
   let filter = '';
   if (PROD_ROLES.includes(u.role)) { filter = 'AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=p.id AND ca.user_id=?)'; params.push(u.id); }
   res.json(await q(
-    `SELECT p.id, p.name, p.priority, p.suspended_at, o.name AS offer, o.posts_month, o.stories_month,
+    `SELECT p.id, p.name, p.priority, p.suspended_at, p.suspend_reason, o.name AS offer, o.posts_month, o.stories_month,
        (SELECT COUNT(*) FROM client_files f WHERE f.prospect_id=p.id) AS files_count,
        (SELECT MAX(d.contract_no) FROM dossiers d WHERE d.prospect_id=p.id) AS contract_no,
+       (SELECT COUNT(*) FROM dossiers d WHERE d.prospect_id=p.id AND d.status<>'annule') AS running,
        (SELECT COUNT(*) FROM tasks t WHERE t.prospect_id=p.id AND t.type='conception' AND t.status IN ('validee','publiee','validation_client','validation_technique') AND DATE_FORMAT(t.due_date,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m')) AS posts_done,
        (SELECT COUNT(*) FROM tasks t WHERE t.prospect_id=p.id AND t.type='story' AND t.status IN ('validee','publiee','validation_client','validation_technique') AND DATE_FORMAT(t.due_date,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m')) AS stories_done,
        (SELECT GROUP_CONCAT(CONCAT(u.name,' (',ca.role,')') SEPARATOR ', ') FROM client_assignments ca JOIN users u ON u.id=ca.user_id WHERE ca.prospect_id=p.id) AS team

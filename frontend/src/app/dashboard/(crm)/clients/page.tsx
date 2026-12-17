@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { Modal, PageHead, Progress, useAction, useData, Empty } from '@/components/ui';
 import ClientFiles from '@/components/ClientFiles';
+import { SuspendClient } from '@/components/Suspension';
+import Link from 'next/link';
 import ClientAccounts from '@/components/ClientAccounts';
 import { ROLE_LABELS } from '@/lib/labels';
 import { api } from '@/lib/api';
@@ -14,6 +16,7 @@ export default function Clients() {
   const { data: rows, reload } = useData<any[]>('/tasks/quotas');
   const canAssign = ['responsable_technique', 'responsable_communication', 'admin'].includes(me.role);
   const [docs, setDocs] = useState<any>(null);
+  const [suspend, setSuspend] = useState<any>(null);
   const [accounts, setAccounts] = useState(false);
   const canAccess = ['admin', 'responsable_communication', 'responsable_commercial'].includes(me.role);
   // Rôles lisibles dans la colonne Équipe (« graphiste » → « Graphiste »)
@@ -36,7 +39,9 @@ export default function Clients() {
                 <tr key={c.id}>
                   <td><b>{c.name}</b>{c.suspended_at && <span className="badge danger" style={{ marginLeft: 6 }}>Suspendu</span>}{c.priority === 1 && <span className="badge accent" style={{ marginLeft: 6 }}>Prioritaire</span>}
                     {c.contract_no && <span className="sub">Contrat N° {c.contract_no}</span>}
-                    <span className="sub"><button type="button" className="link-btn" onClick={() => setDocs(c)}>Charte, logos & documents{Number(c.files_count) ? ` (${c.files_count})` : ''}</button></span></td>
+                    <span className="sub"><button type="button" className="link-btn" onClick={() => setDocs(c)}>Charte, logos & documents{Number(c.files_count) ? ` (${c.files_count})` : ''}</button></span>
+                    {c.suspended_at ? <span className="sub">{c.suspend_reason || 'Retard de paiement'}{canAssign && <> · <Link className="link-btn" href="/dashboard/dossiers?status=suspendu">Réactiver</Link></>}</span>
+                      : canAssign && c.running > 0 && <span className="sub"><button type="button" className="link-btn danger-text" onClick={() => setSuspend(c)}>Suspendre le client</button></span>}</td>
                   <td>{c.offer || '—'}</td>
                   <td>{c.posts_month ? <><Progress value={c.posts_done / c.posts_month} /><span className="sub">{c.posts_done} / {c.posts_month} · reste {Math.max(0, c.posts_month - c.posts_done)}</span></> : '—'}</td>
                   <td>{c.stories_month ? <><Progress value={c.stories_done / c.stories_month} tone="var(--blue)" /><span className="sub">{c.stories_done} / {c.stories_month} · reste {Math.max(0, c.stories_month - c.stories_done)}</span></> : '—'}</td>
@@ -55,6 +60,7 @@ export default function Clients() {
           </table>
         </div>
       )}
+      {suspend && <SuspendClient client={suspend} onClose={() => setSuspend(null)} onDone={reload} />}
       {accounts && <ClientAccounts onClose={() => setAccounts(false)} />}
       {docs && (
         <Modal title={`Documents · ${docs.name}`} onClose={() => { setDocs(null); reload(); }} wide>

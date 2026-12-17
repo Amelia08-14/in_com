@@ -89,7 +89,8 @@ CREATE TABLE offers (
 -- ───────────── Univers (prospects & clients) ─────────────
 CREATE TABLE prospects (
   id INT AUTO_INCREMENT PRIMARY KEY,
-  suspended_at DATETIME NULL,              -- suspendu : échéance impayée depuis plus de 7 jours
+  suspended_at DATETIME NULL,              -- suspendu : échéance impayée depuis plus de 7 jours, ou décision d'un responsable
+  suspend_reason VARCHAR(400) NULL,        -- motif d'une suspension décidée par un responsable (vide : retard de paiement)
   suspend_grace_until DATE NULL,           -- délai accordé à la réactivation
   name VARCHAR(160) NOT NULL,
   contact_name VARCHAR(120),

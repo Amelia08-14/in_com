@@ -8,7 +8,7 @@ const { notify, notifyRole, ymd, wrap, HttpError } = require('../util');
 const { launchProduction } = require('./tasks');
 const { saveCustomOffer, parseItems, saveItems, createServiceTask, setContractNo, ensureClientAccount, changeClientEmail, ADMIN_DOCS, requiredDocs, adminDocsState } = require('../flow');
 const { BILLING_COLS, billing, billingFor, syncInvoices } = require('../billing');
-const { LIMIT_DAYS, addDays, overdue, syncPaused, release, review } = require('../suspension');
+const { LIMIT_DAYS, addDays, overdue, syncPaused, suspendByHand, pauseFor, release, review } = require('../suspension');
 
 async function log(dossierId, userId, status, note = null) {
   await q('INSERT INTO dossier_history (dossier_id, user_id, status, note) VALUES (?,?,?,?)', [dossierId, userId, status, note]);
@@ -16,7 +16,7 @@ async function log(dossierId, userId, status, note = null) {
 
 async function getDossier(id) {
   const d = await one(
-    `SELECT d.*, p.name AS client_name, p.client_user_id, p.suspended_at, p.suspend_grace_until, s.name AS signed_by_name
+    `SELECT d.*, p.name AS client_name, p.client_user_id, p.suspended_at, p.suspend_reason, p.suspend_grace_until, s.name AS signed_by_name
      FROM dossiers d JOIN prospects p ON p.id=d.prospect_id LEFT JOIN users s ON s.id=d.signed_by WHERE d.id=?`, [id]);
   if (!d) throw new HttpError(404, 'Dossier introuvable');
   return d;
@@ -53,7 +53,7 @@ router.get('/', wrap(async (req, res) => {
   }
   if (req.query.status && req.query.status !== 'retard') { where.push('d.status=?'); params.push(req.query.status); }
   const rows = await q(
-    `SELECT d.*, p.name AS client_name, p.phone AS client_phone, p.client_user_id, p.suspended_at, o.name AS offer, s.name AS signed_by_name, c.name AS cc_name, ${MONEY},
+    `SELECT d.*, p.name AS client_name, p.phone AS client_phone, p.client_user_id, p.suspended_at, p.suspend_reason, o.name AS offer, s.name AS signed_by_name, c.name AS cc_name, ${MONEY},
        (SELECT GROUP_CONCAT(IF(i.quantity>1, CONCAT(i.quantity, ' × ', i.label), i.label) ORDER BY i.id SEPARATOR ', ') FROM dossier_items i WHERE i.dossier_id=d.id) AS items_label,
        ${BILLING_COLS.replace('d.id, d.contract_no, ', '')}
      FROM dossiers d JOIN prospects p ON p.id=d.prospect_id LEFT JOIN offers o ON o.id=d.offer_id
@@ -63,6 +63,7 @@ router.get('/', wrap(async (req, res) => {
   // État des échéances de chaque dossier : à jour, en retard (avec le montant), soldé
   const out = rows.map((r) => {
     const b = billing(r);
+    if (u.role === 'client') { r.pause = pauseFor(r); delete r.suspend_reason; }
     return { ...money(r), billing: { state: b.state, late_count: b.late_count, late_amount: b.late_amount, next: b.next && { due_date: b.next.due_date, amount: b.next.rest } } };
   });
   res.json(req.query.status === 'retard' ? out.filter((r) => r.billing.state === 'en_retard') : out);
@@ -165,6 +166,12 @@ router.get('/:id', wrap(async (req, res) => {
   // Calendrier éditorial du mois et pièces administratives : pour l'encadré « Prochaine étape »
   const editorial = await one("SELECT id, month, status, note FROM editorial_calendars WHERE dossier_id=? AND month=DATE_FORMAT(CURDATE(),'%Y-%m')", [d.id]);
   const adminDocs = await adminDocsState(d.prospect_id);
+  // Le client lit pourquoi sa production est en pause et quoi faire, dans des mots qui lui sont adressés
+  if (u.role === 'client') {
+    d.pause = pauseFor(d);
+    delete d.suspend_reason;
+    for (const h of history) if (/^Client (suspendu|réactivé)/.test(h.note || '')) h.note = h.note.startsWith('Client suspendu') ? 'Production en pause' : 'Production reprise';
+  }
   res.json({ ...d, ...totals, siblings, editorial, admin_docs: adminDocs, payments, billing: bill, account: u.role === 'client' ? null : account, files_count: Number(files?.n) || 0,
     offer, items, history, team, client, tasks, carts, progress: { ...progress, quota, monthly } });
 }));
@@ -458,13 +465,22 @@ async function refreshOffer(prospectId) {
   await q("UPDATE prospects SET offer_id=(SELECT d.offer_id FROM dossiers d WHERE d.prospect_id=? AND d.service_type='abonnement' AND d.status<>'annule' AND d.offer_id IS NOT NULL ORDER BY d.id DESC LIMIT 1) WHERE id=?", [prospectId, prospectId]);
 }
 
+// Suspendre un client à la main (il ne répond pas, il n'envoie pas ses contenus) : toutes ses prestations sont gelées
+router.post('/clients/:pid/suspend', allow(...EDITORS), wrap(async (req, res) => {
+  const reason = String(req.body?.reason || '').trim().replace(/\.+$/, '').slice(0, 300);
+  if (reason.length < 3) throw new HttpError(400, 'Indiquez pourquoi ce client est suspendu');
+  await suspendByHand(Number(req.params.pid), req.user.id, reason);
+  res.json({ ok: true });
+}));
+
 router.post('/:id/reactivate', allow(...EDITORS), wrap(async (req, res) => {
   const d = await getDossier(req.params.id);
   const today = ymd();
   const cancelled = d.status === 'annule';
   if (!cancelled && !d.suspended_at) throw new HttpError(400, 'Ce client n’est pas suspendu');
-  const until = launchDate(req.body?.until) || addDays(today, LIMIT_DAYS);
-  if (until <= today || until > addDays(today, 90)) throw new HttpError(400, 'Choisissez une date limite de paiement dans les 90 jours à venir');
+  // Suspendu par un responsable et sans retard de paiement : il repart sans date limite
+  const until = launchDate(req.body?.until) || (!cancelled && d.suspend_reason && !(await overdue(d.prospect_id)).length ? null : addDays(today, LIMIT_DAYS));
+  if (until && (until <= today || until > addDays(today, 90))) throw new HttpError(400, 'Choisissez une date limite de paiement dans les 90 jours à venir');
   if (cancelled) {
     const status = d.payment_confirmed_at ? 'creation_en_cours' : 'signe';
     await q('UPDATE dossiers SET status=? WHERE id=?', [status, d.id]);
