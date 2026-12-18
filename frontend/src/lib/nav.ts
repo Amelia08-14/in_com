@@ -24,38 +24,37 @@ const reporting: NavItem = { href: '/dashboard/reporting', label: 'Reporting', i
 const deals: NavItem = { href: '/dashboard/deals', label: 'Deals', icon: I.deal };
 const cal: NavItem = { href: '/dashboard/calendrier', label: 'Calendrier', icon: I.cal };
 const sav: NavItem = { href: '/dashboard/sav', label: 'SAV', icon: I.sav };
-const orders: NavItem = { href: '/dashboard/commandes', label: 'Commandes client', icon: I.cart };
 const dossiers: NavItem = { href: '/dashboard/dossiers', label: 'Dossiers clients', icon: I.folder };
 const clients: NavItem = { href: '/dashboard/clients', label: 'Clients & quotas', icon: I.users };
 const tasks: NavItem = { href: '/dashboard/taches', label: 'Tâches', icon: I.tasks };
 const validation: NavItem = { href: '/dashboard/validation', label: 'Validation', icon: I.check };
-const gdTeam: NavItem = { href: '/dashboard/equipe-gd', label: 'Équipe graphistes', icon: I.chart };
-const myStats: NavItem = { href: '/dashboard/mon-reporting', label: 'Mon reporting', icon: I.chart };
 const usersNav: NavItem = { href: '/dashboard/utilisateurs', label: 'Utilisateurs', icon: I.team };
-const leads: NavItem = { href: '/dashboard/demandes', label: 'Demandes à rappeler', icon: I.inbox };
-const carts: NavItem = { href: '/dashboard/paniers', label: 'Paniers et devis', icon: I.cart };
 const team: NavItem = { href: '/dashboard/collaborateurs', label: 'Collaborateurs', icon: I.users };
 const site: NavItem = { href: '/dashboard/site', label: 'Site web', icon: I.globe };
 const myDossiers: NavItem = { ...dossiers, label: 'Mes dossiers' };
-// Agenda & bilan : tâches, rendez-vous et échéances au même endroit, prévu et réalisé
-const suivi: NavItem = { href: '/dashboard/suivi', label: 'Suivi de l’équipe', icon: I.report };
-const mySuivi: NavItem = { ...suivi, label: 'Ma semaine et rapports' };
 const planning: NavItem = { href: '/dashboard/planning', label: 'Agenda & bilan', icon: I.cal };
 
+// Une page par besoin : « Rapports » réunit le suivi de l'équipe, le bilan et les chiffres ; « Ventes » réunit
+// demandes à rappeler, paniers et devis, commandes. Les anciennes adresses restent valables (notifications).
+const rapports: NavItem = { href: '/dashboard/suivi', label: 'Rapports', icon: I.report };
+const ventes: NavItem = { href: '/dashboard/ventes', label: 'Ventes', icon: I.cart };
+const myTasks: NavItem = { ...tasks, label: 'Mes tâches' };
+const myClients: NavItem = { ...clients, label: 'Mes clients' };
+
 export const NAV: Record<string, NavItem[]> = {
-  admin: [dash, suivi, planning, univers, reporting, deals, cal, dossiers, clients, tasks, validation, gdTeam, sav, orders, carts, leads, team, usersNav, site],
-  responsable_commercial: [dash, planning, univers, reporting, deals, cal, carts, leads, dossiers, sav, orders, team],
-  commercial_sedentaire: [dash, planning, leads, univers, reporting, deals, cal, carts, sav, orders, team],
-  commercial_terrain: [dash, planning, univers, reporting, deals, cal, carts, team],
-  responsable_communication: [dash, suivi, planning, dossiers, clients, tasks, validation, gdTeam, sav, team],
-  responsable_technique: [dash, suivi, planning, validation, tasks, dossiers, clients, gdTeam, sav, team],
-  charge_clientele: [dash, mySuivi, planning, dossiers, validation, clients, sav, team],
-  graphiste: [dash, mySuivi, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, { ...validation, label: 'Suivi validation' }, myStats, team],
-  photographe: [dash, mySuivi, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, myStats, team],
-  developpeur: [dash, mySuivi, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, sav, team],
-  media_buyer: [dash, mySuivi, { ...tasks, label: 'Mes tâches' }, planning, myDossiers, { ...clients, label: 'Mes clients' }, team],
-  community_manager: [dash, mySuivi, { ...validation, label: 'À valider et publier' }, planning, dossiers, { ...clients, label: 'Mes clients' }, team],
-  recouvrement: [dash, planning, { ...dossiers, label: 'Dossiers à encaisser' }, orders, sav, team],
+  admin: [dash, rapports, dossiers, clients, tasks, validation, univers, reporting, deals, cal, ventes, sav, team, usersNav, site],
+  responsable_commercial: [dash, univers, reporting, deals, cal, ventes, dossiers, planning, sav, team],
+  commercial_sedentaire: [dash, univers, reporting, deals, cal, ventes, planning, sav, team],
+  commercial_terrain: [dash, univers, reporting, deals, cal, { ...ventes, label: 'Paniers et devis' }, planning, team],
+  responsable_communication: [dash, rapports, dossiers, clients, tasks, validation, sav, team],
+  responsable_technique: [dash, rapports, validation, tasks, dossiers, clients, sav, team],
+  charge_clientele: [dash, rapports, dossiers, validation, clients, sav, team],
+  graphiste: [dash, myTasks, { ...validation, label: 'Suivi validation' }, rapports, myDossiers, myClients, team],
+  photographe: [dash, myTasks, rapports, myDossiers, myClients, team],
+  developpeur: [dash, myTasks, rapports, myDossiers, myClients, sav, team],
+  media_buyer: [dash, myTasks, rapports, myDossiers, myClients, team],
+  community_manager: [dash, { ...validation, label: 'À valider et publier' }, rapports, dossiers, myClients, team],
+  recouvrement: [dash, { ...dossiers, label: 'Dossiers à encaisser' }, { ...ventes, label: 'Commandes client' }, planning, sav, team],
 };
 
 // Espace client (/espace-client) : séparé du CRM de l'équipe

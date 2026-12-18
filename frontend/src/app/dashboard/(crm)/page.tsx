@@ -11,16 +11,16 @@ import AdminDashboard from '@/components/AdminDashboard';
 
 
 const QUICK: Record<string, [string, string][]> = {
-  commercial_sedentaire: [['/dashboard/reporting?new=1', 'Déclarer un appel'], ['/dashboard/deals', 'Mes deals'], ['/dashboard/commandes', 'Commandes à valider']],
+  commercial_sedentaire: [['/dashboard/reporting?new=1', 'Déclarer un appel'], ['/dashboard/deals', 'Mes deals'], ['/dashboard/ventes?onglet=commandes', 'Commandes à valider']],
   commercial_terrain: [['/dashboard/reporting?new=1', 'Déclarer une visite'], ['/dashboard/calendrier', 'Mes RDV'], ['/dashboard/univers', 'Mon secteur']],
-  responsable_commercial: [['/dashboard/deals?status=a_attribuer', 'Attribuer les deals'], ['/dashboard/reporting', 'Reporting équipe'], ['/dashboard/demandes', 'Demandes du site']],
-  responsable_communication: [['/dashboard/dossiers?status=signe', 'Vérifier les paiements'], ['/dashboard/planning', 'Agenda & bilan'], ['/dashboard/dossiers?status=retard', 'Paiements en retard'], ['/dashboard/equipe-gd', 'Charge de l’équipe']],
-  responsable_technique: [['/dashboard/validation', 'Valider les conceptions'], ['/dashboard/planning', 'Agenda & bilan'], ['/dashboard/equipe-gd', 'Statistiques équipe'], ['/dashboard/clients', 'Attribuer les clients']],
+  responsable_commercial: [['/dashboard/deals?status=a_attribuer', 'Attribuer les deals'], ['/dashboard/reporting', 'Reporting équipe'], ['/dashboard/ventes?onglet=demandes', 'Demandes du site']],
+  responsable_communication: [['/dashboard/dossiers?status=signe', 'Vérifier les paiements'], ['/dashboard/suivi?onglet=clients', 'Rapport par client'], ['/dashboard/dossiers?status=retard', 'Paiements en retard'], ['/dashboard/suivi', 'Rapport par personne']],
+  responsable_technique: [['/dashboard/validation', 'Valider les conceptions'], ['/dashboard/suivi?onglet=clients', 'Rapport par client'], ['/dashboard/suivi?onglet=graphistes', 'Statistiques équipe'], ['/dashboard/clients', 'Attribuer les clients']],
   charge_clientele: [['/dashboard/validation', 'Présenter aux clients'], ['/dashboard/dossiers', 'Mes dossiers'], ['/dashboard/sav', 'SAV']],
-  graphiste: [['/dashboard/taches', 'Mes tâches du jour'], ['/dashboard/mon-reporting', 'Ma progression']],
+  graphiste: [['/dashboard/taches', 'Mes tâches du jour'], ['/dashboard/suivi?onglet=chiffres', 'Ma progression']],
   community_manager: [['/dashboard/validation', 'Contenus à publier']],
   client: [['/#offres', 'Demander un devis'], ['/espace-client/demandes', 'Mes demandes'], ['/espace-client/a-valider', 'Valider mes contenus'], ['/espace-client/support', 'Contacter le support']],
-  recouvrement: [['/dashboard/commandes', 'Commandes à encaisser']],
+  recouvrement: [['/dashboard/ventes?onglet=commandes', 'Commandes à encaisser']],
 };
 
 export default function Dashboard() {

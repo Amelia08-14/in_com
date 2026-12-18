@@ -188,9 +188,84 @@ router.get('/summary', allow('responsable_communication', 'responsable_technique
   }));
 }));
 
+// ───────── Par client : avancement, retours des clients et des responsables, contenus en attente, échanges ─────────
+// Pour suivre plusieurs clients d'un coup d'œil : ce qui avance, ce qui bloque et chez qui.
+const CLIENT_RETURNS = ['refus_client'];
+const TEAM_RETURNS = ['refus_cm', 'refus_cc', 'refus_com', 'refus_technique'];
+const WAIT_DAYS = 3;
+const QUIET_DAYS = 7;
+async function clientsReport(query) {
+  const [from, to] = period(query);
+  const n = (v) => Number(v || 0);
+  const list = await q(
+    `SELECT p.id, p.name, p.suspended_at FROM prospects p
+     WHERE EXISTS (SELECT 1 FROM dossiers d WHERE d.prospect_id=p.id AND d.status NOT IN ('signe','annule'))
+        OR EXISTS (SELECT 1 FROM tasks t WHERE t.prospect_id=p.id AND (t.due_date BETWEEN ? AND ? OR t.status NOT IN ('validee','publiee')))
+     ORDER BY p.name`, [from, to]);
+  if (!list.length) return [];
+  const ids = list.map((p) => p.id);
+  const by = async (sql, params) => Object.fromEntries((await q(sql, params)).map((r) => [r.pid, r]));
+  const tasks = await by(
+    `SELECT prospect_id pid, SUM(paused=0 AND due_date BETWEEN ? AND ?) planned,
+       SUM(paused=0 AND due_date BETWEEN ? AND ? AND status IN ('validee','publiee')) done,
+       SUM(paused=0 AND due_date<CURDATE() AND status IN (?)) late,
+       SUM(status='validation_client') waiting, MIN(IF(status='validation_client', updated_at, NULL)) waiting_since
+     FROM tasks WHERE prospect_id IN (?) GROUP BY prospect_id`, [from, to, from, to, OPEN, ids]);
+  const back = await by(
+    `SELECT t.prospect_id pid, SUM(h.action IN (?)) client_returns, SUM(h.action IN (?)) team_returns, SUM(h.action='validation_client') validated
+     FROM task_history h JOIN tasks t ON t.id=h.task_id
+     WHERE t.prospect_id IN (?) AND h.created_at >= ? AND h.created_at < ? + INTERVAL 1 DAY GROUP BY t.prospect_id`, [CLIENT_RETURNS, TEAM_RETURNS, ids, from, to]);
+  const notes = await by(
+    `SELECT h.prospect_id pid, h.note FROM (SELECT t.prospect_id, h.note, ROW_NUMBER() OVER (PARTITION BY t.prospect_id ORDER BY h.created_at DESC, h.id DESC) k
+       FROM task_history h JOIN tasks t ON t.id=h.task_id WHERE t.prospect_id IN (?) AND h.action IN (?) AND h.note IS NOT NULL AND h.note<>'') h WHERE h.k=1`, [ids, CLIENT_RETURNS]);
+  const talks = await by(
+    `SELECT prospect_id pid, SUM(created_at >= ? AND created_at < ? + INTERVAL 1 DAY) exchanges, MAX(created_at) last_exchange
+     FROM team_reports WHERE kind='echange' AND prospect_id IN (?) GROUP BY prospect_id`, [from, to, ids]);
+  const tickets = await by("SELECT prospect_id pid, COUNT(*) open FROM tickets WHERE status<>'resolu' AND prospect_id IN (?) GROUP BY prospect_id", [ids]);
+  const cal = await by('SELECT prospect_id pid, status FROM editorial_calendars WHERE month=? AND prospect_id IN (?)', [ymd().slice(0, 7), ids]);
+  const subs = await by("SELECT DISTINCT d.prospect_id pid FROM dossiers d WHERE d.service_type='abonnement' AND d.status NOT IN ('signe','annule') AND d.prospect_id IN (?)", [ids]);
+  const team = {};
+  for (const a of await q(
+    `SELECT a.prospect_id, a.role, u.name FROM client_assignments a JOIN users u ON u.id=a.user_id
+     WHERE a.prospect_id IN (?) AND u.active=1 ${CC_STANDBY ? "AND a.role<>'charge_clientele'" : ''} ORDER BY u.name`, [ids])) (team[a.prospect_id] ||= []).push({ name: a.name, role: a.role });
+  const days = (d) => (d ? Math.floor((Date.now() - new Date(d).getTime()) / 864e5) : null);
+  return list.map((p) => {
+    const t = tasks[p.id] || {}; const b = back[p.id] || {}; const x = talks[p.id] || {};
+    const row = {
+      id: p.id, name: p.name, suspended: !!p.suspended_at, team: team[p.id] || [],
+      planned: n(t.planned), done: n(t.done), late: n(t.late), waiting: n(t.waiting), waiting_days: days(t.waiting_since),
+      client_returns: n(b.client_returns), team_returns: n(b.team_returns), validated: n(b.validated), last_return: notes[p.id]?.note || null,
+      exchanges: n(x.exchanges), last_exchange: x.last_exchange || null, quiet_days: days(x.last_exchange),
+      tickets: n(tickets[p.id]?.open), calendar: subs[p.id] ? cal[p.id]?.status || 'absent' : null,
+    };
+    // Ce qui demande une action du responsable, du plus urgent au moins urgent
+    row.alerts = [
+      row.suspended && 'Client suspendu',
+      row.late && `${row.late} tâche${row.late > 1 ? 's' : ''} en retard`,
+      row.waiting && row.waiting_days >= WAIT_DAYS && `Attend la validation du client depuis ${row.waiting_days} jours`,
+      row.client_returns >= 3 && `${row.client_returns} modifications demandées par le client`,
+      row.calendar === 'absent' && 'Calendrier du mois à préparer',
+      row.calendar === 'modifier' && 'Calendrier du mois à corriger',
+      !row.suspended && (row.quiet_days == null || row.quiet_days >= QUIET_DAYS) && (row.quiet_days == null ? 'Aucun échange enregistré' : `Aucun échange depuis ${row.quiet_days} jours`),
+      row.tickets && `${row.tickets} demande${row.tickets > 1 ? 's' : ''} au support`,
+    ].filter(Boolean);
+    return row;
+  }).sort((a, b) => b.alerts.length - a.alerts.length || a.name.localeCompare(b.name, 'fr'));
+}
+const CAL = { absent: 'À préparer', brouillon: 'En préparation', a_valider: 'Chez le client', modifier: 'À corriger', valide: 'Validé' };
+router.get('/clients', allow('responsable_communication', 'responsable_technique'), wrap(async (req, res) => res.json(await clientsReport(req.query))));
+
 // Export des rapports (CSV lisible par Excel). Une cellule commençant par = + - @ est neutralisée.
 const cell = (v) => { let s = v == null ? '' : String(v); if (/^[=+\-@]/.test(s)) s = `'${s}`; return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 router.get('/export', allow('responsable_communication', 'responsable_technique'), wrap(async (req, res) => {
+  if (req.query.view === 'clients') {
+    const rows = await clientsReport(req.query);
+    const head = ['Client', 'Équipe', 'Tâches prévues', 'Rendues', 'En retard', 'Chez le client', 'Depuis (jours)', 'Modifications client', 'Modifications internes', 'Validées', 'Dernier retour du client', 'Échanges', 'Dernier échange', 'Support ouvert', 'Calendrier du mois', 'À traiter'];
+    const lines = [head, ...rows.map((r) => [r.name, r.team.map((m) => m.name).join(', '), r.planned, r.done, r.late, r.waiting, r.waiting ? r.waiting_days : '', r.client_returns, r.team_returns, r.validated, r.last_return, r.exchanges, r.last_exchange ? fr(r.last_exchange) : '', r.tickets, r.calendar ? CAL[r.calendar] || r.calendar : '', r.alerts.join(' · ')])];
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="rapport-clients.csv"');
+    return res.send(`\uFEFF${lines.map((l) => l.map(cell).join(';')).join('\r\n')}`);
+  }
   const rows = await feed(req.user, req.query);
   const head = ['Date', 'Heure', 'Collaborateur', 'Client', 'Tâche', 'Type', 'Canal', 'Avancement', 'Ancienne date', 'Nouvelle date', 'Détail'];
   const lines = [head, ...rows.map((r) => [fr(r.created_at), String(r.created_at).slice(11, 16), r.user_name, r.client_name, r.theme, r.label, r.channel_label, r.progress != null ? `${r.progress} %` : '', r.from_date ? fr(r.from_date) : '', r.to_date ? fr(r.to_date) : '', r.note])];

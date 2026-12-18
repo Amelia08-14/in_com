@@ -2,13 +2,25 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Semaine & rapports : chacun organise ses tâches jour par jour et fait son rapport ;
 // les responsables suivent toute l'équipe (semaine, rapports, synthèse par personne, export).
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import Planning from '../planning/page';
+import EquipeGd from '../equipe-gd/page';
+import MonReporting from '../mon-reporting/page';
 import { Empty, PageHead, Tabs, useData, useToast } from '@/components/ui';
 import TaskModal from '@/components/TaskModal';
 import { MoveModal, ReportForm, ReportRow, dayStr } from '@/components/Journal';
 import { API_URL, api, fmtDate, getToken, qs } from '@/lib/api';
 import { useMe } from '@/lib/me';
 import { CC_STANDBY, ROLE_LABELS, TASK_STATUS } from '@/lib/labels';
+
+async function download(path: string, name: string) {
+  const res = await fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) throw new Error('Export impossible');
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
 
 const MANAGERS = ['admin', 'responsable_communication', 'responsable_technique'];
 const OPEN = ['a_faire', 'en_cours', 'modification_demandee'];
@@ -86,14 +98,7 @@ function Reports({ filter, range, manager, clients }: { filter: any; range: { fr
   const [kind, setKind] = useState('');
   const { data, reload } = useData<any[]>(`/journal${qs({ ...range, user_id: filter.user_id, prospect_id: filter.prospect_id, kind })}`, [range.from, range.to, filter.user_id, filter.prospect_id, kind]);
   async function exportCsv() {
-    try {
-      const res = await fetch(`${API_URL}/journal/export${qs({ ...range, user_id: filter.user_id, prospect_id: filter.prospect_id, kind })}`, { headers: { Authorization: `Bearer ${getToken()}` } });
-      if (!res.ok) throw new Error('Export impossible');
-      const url = URL.createObjectURL(await res.blob());
-      const a = document.createElement('a');
-      a.href = url; a.download = `rapports-${range.from}-${range.to}.csv`; document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 30000);
-    } catch (e: any) { toast(e.message, true); }
+    try { await download(`/journal/export${qs({ ...range, user_id: filter.user_id, prospect_id: filter.prospect_id, kind })}`, `rapports-${range.from}-${range.to}.csv`); } catch (e: any) { toast(e.message, true); }
   }
   return (
     <>
@@ -133,10 +138,53 @@ function TeamView({ range, onPick }: { range: { from: string; to: string }; onPi
   );
 }
 
+// Par client : ce qui avance, ce qui bloque et chez qui (retours du client, contenus en attente, échanges)
+const CAL: Record<string, [string, string]> = { absent: ['À préparer', 'danger'], brouillon: ['En préparation', 'neutral'], a_valider: ['Chez le client', 'warn'], modifier: ['À corriger', 'danger'], valide: ['Validé', 'ok'] };
+function ClientsView({ range, onPick }: { range: { from: string; to: string }; onPick: (id: string) => void }) {
+  const toast = useToast();
+  const [only, setOnly] = useState(false);
+  const { data } = useData<any[]>(`/journal/clients${qs(range)}`, [range.from, range.to]);
+  if (!data) return null;
+  const rows = only ? data.filter((c) => c.alerts.length) : data;
+  const toFix = data.filter((c) => c.alerts.length).length;
+  return (
+    <>
+      <div className="filters">
+        <p className="progress-line" style={{ margin: 0, flex: '1 1 260px' }}>{data.length} client{data.length > 1 ? 's' : ''} suivi{data.length > 1 ? 's' : ''} · {toFix ? <b className="danger-text">{toFix} à traiter</b> : 'rien à signaler'}. Les clients qui demandent une action sont en premier.</p>
+        <label className="check-line"><input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} /> Seulement ceux à traiter</label>
+        <button className="btn btn-ghost btn-sm" onClick={() => download(`/journal/export${qs({ ...range, view: 'clients' })}`, `rapport-clients-${range.from}-${range.to}.csv`).catch((e) => toast(e.message, true))}>Exporter (Excel)</button>
+      </div>
+      {!rows.length ? <Empty>{only ? 'Aucun client à traiter sur cette période.' : 'Aucun client en production.'}</Empty> : (
+        <div className="team-grid">
+          {rows.map((c) => (
+            <button type="button" key={c.id} className={`team-card client-card ${c.alerts.length ? 'alert' : ''}`} onClick={() => onPick(String(c.id))}>
+              <span className="team-top"><span><b>{c.name}</b><small>{c.team.length ? c.team.map((m: any) => m.name).join(', ') : 'Équipe à attribuer'}</small></span>
+                <span className={`badge ${c.alerts.length ? 'danger' : 'ok'}`}>{c.alerts.length ? `${c.alerts.length} à traiter` : 'À jour'}</span></span>
+              <span className="progress"><span style={{ width: `${c.planned ? Math.round((c.done / c.planned) * 100) : 0}%` }} /></span>
+              <small>{c.planned ? `${c.done} / ${c.planned} contenus rendus` : 'Aucune tâche sur la période'}{c.waiting ? ` · ${c.waiting} chez le client` : ''}</small>
+              <small>Retours : <b>{c.client_returns}</b> du client · {c.team_returns} en interne · {c.validated} validé{c.validated > 1 ? 's' : ''}</small>
+              {c.last_return && <small className="client-quote">Dernier retour du client : « {c.last_return} »</small>}
+              <small>{c.last_exchange ? `Dernier échange : ${fmtDate(c.last_exchange, true)}` : 'Aucun échange enregistré'}{c.calendar ? <> · Calendrier : <span className={`badge ${CAL[c.calendar]?.[1] || 'neutral'}`}>{CAL[c.calendar]?.[0] || c.calendar}</span></> : null}</small>
+              {c.alerts.length > 0 && <ul className="client-alerts">{c.alerts.map((a: string) => <li key={a}>{a}</li>)}</ul>}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function Suivi() {
   const me = useMe();
   const manager = MANAGERS.includes(me.role);
   const [tab, setTab] = useState(manager ? 'equipe' : 'semaine');
+  // Lien direct vers un onglet : /dashboard/suivi?onglet=clients
+  useEffect(() => { const o = new URLSearchParams(window.location.search).get('onglet'); if (o) setTab(o); }, []);
+  const stats = ['graphiste', 'photographe'].includes(me.role);
+  const items: [string, string][] = manager
+    ? [['equipe', 'Par personne'], ['clients', 'Par client'], ['semaine', 'Semaine'], ['rapports', 'Rapports'], ['bilan', 'Bilan'], ['graphistes', 'Graphistes']]
+    : [['semaine', 'Ma semaine'], ['rapports', 'Mes rapports'], ['bilan', 'Bilan'], ...(stats ? [['chiffres', 'Mes chiffres'] as [string, string]] : [])];
+  const embedded = ['bilan', 'graphistes', 'chiffres'].includes(tab);
   const [user, setUser] = useState('');
   const [client, setClient] = useState('');
   const [range, setRange] = useState({ from: dayStr(weekStart(0)), to: dayStr(new Date()) });
@@ -148,17 +196,19 @@ export default function Suivi() {
   const filter = { user_id: user, prospect_id: client };
   return (
     <>
-      <PageHead title={manager ? 'Suivi de l’équipe' : 'Ma semaine et mes rapports'}
-        sub={manager ? 'Qui fait quoi, jour par jour : avancement, tâches déplacées et pourquoi, échanges avec les clients, rapports.' : 'Organisez vos tâches jour par jour, notez votre avancement et vos échanges avec le client.'} />
-      <Tabs value={tab} onChange={setTab} items={[...(manager ? [['equipe', 'Équipe'] as [string, string]] : []), ['semaine', 'Semaine'], ['rapports', 'Rapports']]} />
-      <div className="filters">
-        {manager && tab !== 'equipe' && <select className="select" value={user} onChange={(e) => setUser(e.target.value)} aria-label="Collaborateur"><option value="">Toute l’équipe</option>{people?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
-        {tab !== 'equipe' && <select className="select" value={client} onChange={(e) => setClient(e.target.value)} aria-label="Client"><option value="">Tous les clients</option>{clients.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
+      <PageHead title="Rapports"
+        sub={manager ? 'Toute l’équipe et tous les clients au même endroit : qui fait quoi, ce qui est en retard, les retours des clients et les échanges.' : 'Organisez vos tâches jour par jour, notez votre avancement, vos échanges avec le client et votre rapport du jour.'} />
+      <Tabs value={tab} onChange={setTab} items={items} />
+      {!embedded && <div className="filters">
+        {manager && !['equipe', 'clients'].includes(tab) && <select className="select" value={user} onChange={(e) => setUser(e.target.value)} aria-label="Collaborateur"><option value="">Toute l’équipe</option>{people?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
+        {!['equipe', 'clients'].includes(tab) && <select className="select" value={client} onChange={(e) => setClient(e.target.value)} aria-label="Client"><option value="">Tous les clients</option>{clients.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
         {tab !== 'semaine' && <>
           <input className="input" type="date" value={range.from} max={range.to} onChange={(e) => e.target.value && setRange({ ...range, from: e.target.value })} aria-label="Du" />
           <input className="input" type="date" value={range.to} min={range.from} onChange={(e) => e.target.value && setRange({ ...range, to: e.target.value })} aria-label="Au" />
         </>}
-      </div>
+      </div>}
+      {tab === 'clients' && manager && <ClientsView range={range} onPick={(id) => { setClient(id); setTab('rapports'); }} />}
+      {embedded && <div className="embedded">{tab === 'bilan' ? <Planning /> : tab === 'graphistes' ? <EquipeGd /> : <MonReporting />}</div>}
       {tab === 'equipe' && manager && <TeamView range={range} onPick={(id) => { setUser(id); setTab('rapports'); }} />}
       {tab === 'semaine' && <Week filter={{ ...filter, showWho: ['community_manager', 'charge_clientele'].includes(me.role) }} manager={manager} />}
       {tab === 'rapports' && <Reports filter={filter} range={range} manager={manager} clients={clients} />}
