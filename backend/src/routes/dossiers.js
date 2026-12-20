@@ -146,7 +146,7 @@ router.get('/:id', wrap(async (req, res) => {
   const quota = offer ? (offer.posts_month || 0) + (offer.stories_month || 0) + (offer.reels_month || 0) : 0;
   // Coordonnées du client : l'équipe attribuée le contacte directement
   const client = u.role === 'client' ? null : await one(
-    `SELECT p.name, p.contact_name, p.phone, p.email, p.address, p.maps_url, p.specialty, p.documents_url, p.drive_url,
+    `SELECT p.id, p.name, p.contact_name, p.phone, p.email, p.address, p.maps_url, p.specialty, p.documents_url, p.drive_url, p.source, p.source_detail,
        cu.email AS account_email, cu.phone AS account_phone, cu.company, cu.activity, cu.city, cu.website, cu.social_url, cu.nif, cu.rc
      FROM prospects p LEFT JOIN users cu ON cu.id=p.client_user_id WHERE p.id=?`, [d.prospect_id]);
   const tasks = u.role === 'client' ? [] : await q(

@@ -219,9 +219,25 @@ function cleanExtra(list, primary) {
   return [...new Set(arr)].join(',') || null;
 }
 
-router.post('/users', allow('admin'), wrap(async (req, res) => {
+// Comptes de l'équipe : la direction, et la responsable communication qui gère l'agence au quotidien.
+// La responsable communication ne crée ni ne modifie aucun compte Direction, ni compte client (ils ont leur propre circuit).
+const USER_ADMINS = ['responsable_communication'];
+const OFF_LIMITS = ['admin', 'client'];
+async function guardUser(req, targetId = null, role = null) {
+  if (req.user.role === 'admin') return;
+  if (role && OFF_LIMITS.includes(role)) throw new HttpError(403, role === 'admin' ? 'Seule la direction peut donner le rôle Direction' : 'Les comptes clients se créent depuis le dossier du client');
+  if (targetId) {
+    const t = await one('SELECT role FROM users WHERE id=?', [targetId]);
+    if (!t) throw new HttpError(404, 'Compte introuvable');
+    if (OFF_LIMITS.includes(t.role)) throw new HttpError(403, t.role === 'admin' ? 'Seule la direction modifie un compte Direction' : 'Les comptes clients se gèrent depuis le dossier du client');
+    if (Number(targetId) === req.user.id && role && role !== req.user.role) throw new HttpError(400, 'Vous ne pouvez pas changer votre propre rôle');
+  }
+}
+
+router.post('/users', allow(...USER_ADMINS), wrap(async (req, res) => {
   const { name, email, password, role, phone, daily_capacity, prospect_id } = req.body;
   if (!name || !email || !password || !ROLES[role]) throw new HttpError(400, 'Champs obligatoires manquants');
+  await guardUser(req, null, role);
   if (!EMAIL_RE.test(String(email).trim())) throw new HttpError(400, 'Adresse e-mail invalide');
   if (String(password).length < 8) throw new HttpError(400, 'Mot de passe initial : 8 caractères minimum');
   if (await one('SELECT id FROM users WHERE email=?', [email.toLowerCase().trim()])) throw new HttpError(409, 'Un compte existe déjà avec cet e-mail');
@@ -231,15 +247,16 @@ router.post('/users', allow('admin'), wrap(async (req, res) => {
   res.json({ id: r.insertId });
 }));
 
-router.patch('/users/:id', allow('admin'), wrap(async (req, res) => {
+router.patch('/users/:id', allow(...USER_ADMINS), wrap(async (req, res) => {
   const { name, role, phone, daily_capacity, active, password } = req.body;
+  await guardUser(req, req.params.id, role || null);
   const email = req.body.email ? String(req.body.email).toLowerCase().trim() : null;
   if (role && !ROLES[role]) throw new HttpError(400, 'Rôle inconnu');
   if (email) {
     if (!EMAIL_RE.test(email)) throw new HttpError(400, 'Adresse e-mail invalide');
     if (await one('SELECT id FROM users WHERE email=? AND id<>?', [email, req.params.id])) throw new HttpError(409, 'Cet e-mail est déjà utilisé');
   }
-  if (Number(req.params.id) === req.user.id && (active === 0 || (role && role !== 'admin'))) throw new HttpError(400, 'Vous ne pouvez pas retirer vos propres droits');
+  if (Number(req.params.id) === req.user.id && (active === 0 || (role && role !== req.user.role))) throw new HttpError(400, 'Vous ne pouvez pas retirer vos propres droits');
   await q('UPDATE users SET name=COALESCE(?,name), email=COALESCE(?,email), role=COALESCE(?,role), phone=COALESCE(?,phone), daily_capacity=COALESCE(?,daily_capacity), active=COALESCE(?,active) WHERE id=?',
     [name ?? null, email, role ?? null, phone ?? null, daily_capacity ?? null, active ?? null, req.params.id]);
   if (req.body.extra_roles !== undefined) {
@@ -256,8 +273,9 @@ router.patch('/users/:id', allow('admin'), wrap(async (req, res) => {
 
 // Un compte de l'équipe n'est jamais supprimé : il est désactivé, et tout son historique (reporting, clients,
 // dossiers signés, tâches) reste en place. Seul un compte client sans historique peut être supprimé.
-router.delete('/users/:id', allow('admin'), wrap(async (req, res) => {
+router.delete('/users/:id', allow(...USER_ADMINS), wrap(async (req, res) => {
   if (Number(req.params.id) === req.user.id) throw new HttpError(400, 'Vous ne pouvez pas supprimer votre propre compte');
+  await guardUser(req, req.params.id);
   const target = await one('SELECT role FROM users WHERE id=?', [req.params.id]);
   if (!target) throw new HttpError(404, 'Compte introuvable');
   if (target.role !== 'client') {

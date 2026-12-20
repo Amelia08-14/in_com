@@ -95,11 +95,19 @@ router.get('/prospects/:id', allow(...COMMERCIAL, 'responsable_communication', '
   res.json({ ...p, history, deals, team });
 }));
 
-// Modification d'une fiche : le commercial ne touche ni au statut, ni à l'offre, ni aux documents
-router.patch('/prospects/:id', allow(...COMMERCIAL), wrap(async (req, res) => {
+// Modification d'une fiche : le commercial ne touche ni au statut, ni à l'offre, ni aux documents.
+// La responsable communication corrige les coordonnées et la provenance des clients qu'elle suit.
+const SOURCES = ['cold_mailing', 'ads', 'sedentaire', 'terrain', 'site', 'recommandation', 'reseau', 'direction', 'autre'];
+router.patch('/prospects/:id', allow(...COMMERCIAL, 'responsable_communication'), wrap(async (req, res) => {
   await scopeProspect(req.user, req.params.id);
-  const editable = ['name', 'contact_name', 'specialty', 'phone', 'email', 'maps_url', 'address', 'sector_id', 'priority', 'drive_url'];
-  if (isManager(req.user)) editable.push('label', 'offer_id', 'documents_url', 'source');
+  const com = req.user.role === 'responsable_communication';
+  const editable = com ? ['name', 'contact_name', 'specialty', 'phone', 'email', 'maps_url', 'address', 'source', 'source_detail']
+    : ['name', 'contact_name', 'specialty', 'phone', 'email', 'maps_url', 'address', 'sector_id', 'priority', 'drive_url'];
+  if (isManager(req.user)) editable.push('label', 'offer_id', 'documents_url', 'source', 'source_detail');
+  if (req.body.source !== undefined && !SOURCES.includes(req.body.source)) throw new HttpError(400, 'Provenance inconnue');
+  for (const [k, n] of [['name', 160], ['contact_name', 120], ['specialty', 120], ['phone', 40], ['address', 255], ['source_detail', 160], ['maps_url', 500]]) {
+    if (typeof req.body[k] === 'string') req.body[k] = req.body[k].trim().slice(0, n) || (k === 'name' ? '' : null);
+  }
   const fields = Object.keys(req.body).filter((k) => editable.includes(k));
   if (!fields.length) throw new HttpError(400, 'Aucun champ modifiable');
   if (fields.includes('name') && !String(req.body.name || '').trim()) throw new HttpError(400, 'Le nom est obligatoire');

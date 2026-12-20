@@ -784,3 +784,4 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
 .free-line { display: grid; grid-template-columns: minmax(0, 1fr) 90px 150px auto; gap: 10px; align-items: end; }
 .qty-price { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 @media (max-width: 640px) { .free-line { grid-template-columns: 1fr 1fr; } .free-line > :first-child, .free-line > button { grid-column: 1 / -1; } }
+.client-card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }

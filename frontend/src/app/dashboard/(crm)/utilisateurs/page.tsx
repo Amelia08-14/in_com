@@ -9,6 +9,10 @@ import { ROLE_LABELS } from '@/lib/labels';
 // Création ou modification d'un compte. En modification, le mot de passe n'est changé que s'il est rempli.
 function UserModal({ user, onClose, onDone }: { user?: any; onClose: () => void; onDone: () => void }) {
   const run = useAction();
+  const me = useMe();
+  // La responsable communication gère l'équipe, mais ne donne jamais le rôle Direction ; personne ne change son propre rôle
+  const roleChoices = Object.entries(ROLE_LABELS).filter(([k]) => k !== 'client' && (me.role === 'admin' || k !== 'admin'));
+  const self = user?.id === me.id;
   const editing = !!user;
   const [f, setF] = useState<any>(user
     ? { name: user.name, email: user.email, role: user.role, phone: user.phone || '', daily_capacity: user.daily_capacity, extra_roles: String(user.extra_roles || '').split(',').filter(Boolean) }
@@ -38,7 +42,7 @@ function UserModal({ user, onClose, onDone }: { user?: any; onClose: () => void;
           </div>
         </label>
         <label className="field"><span>Rôle</span>
-          <select className="select" value={f.role} onChange={set('role')}>{Object.entries(ROLE_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          <select className="select" value={f.role} disabled={self && me.role !== 'admin'} onChange={set('role')}>{roleChoices.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
         </label>
         <label className="field"><span>Téléphone</span><input className="input" value={f.phone || ''} onChange={set('phone')} /></label>
         {f.role === 'graphiste' && <label className="field"><span>Capacité journalière (tâches)</span><input className="input" type="number" value={f.daily_capacity} onChange={set('daily_capacity')} /></label>}
@@ -84,8 +88,8 @@ export default function Utilisateurs() {
                 <td><b>{u.name}</b>{u.phone && <span className="sub">{u.phone}</span>}</td><td>{u.email}</td><td>{ROLE_LABELS[u.role]}{u.extra_roles && <span className="sub">+ {String(u.extra_roles).split(',').map((r: string) => ROLE_LABELS[r] || r).join(', ')}</span>}</td><td>{u.sectors || '—'}</td>
                 <td>{u.active ? <span className="badge ok">Actif</span> : <span className="badge neutral">Désactivé</span>}</td>
                 <td className="row-actions">
-                  <button className="btn btn-dark btn-xs" onClick={() => setEdit(u)}>Modifier</button>
-                  {u.id !== me.id && (
+                  {(me.role === 'admin' || u.role !== 'admin') && <button className="btn btn-dark btn-xs" onClick={() => setEdit(u)}>Modifier</button>}
+                  {u.id !== me.id && (me.role === 'admin' || u.role !== 'admin') && (
                     <button className="btn btn-ghost btn-xs" onClick={() => (!u.active || confirm(`Désactiver le compte de ${u.name} ? La personne ne pourra plus se connecter ; tout son historique est conservé.`))
                       && run(() => api(`/users/${u.id}`, { method: 'PATCH', body: { active: u.active ? 0 : 1 } }), u.active ? 'Compte désactivé, historique conservé' : 'Compte réactivé', reload)}>{u.active ? 'Désactiver' : 'Réactiver'}</button>
                   )}

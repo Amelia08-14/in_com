@@ -5,7 +5,7 @@ import { Badge, Modal, PageHead, Tabs, useAction, useData, useToast, Empty } fro
 import { API_URL, api, fmtDA, fmtDate, getToken } from '@/lib/api';
 import { useMe } from '@/lib/me';
 import NewClient, { NEW_CLIENT_ROLES } from '@/components/NewClient';
-import { CC_STANDBY, DOSSIER_FLOW, DOSSIER_STATUS, PAYMENT_STATUS, ROLE_LABELS, SERVICE_TYPE, TASK_STATUS } from '@/lib/labels';
+import { CC_STANDBY, DOSSIER_FLOW, DOSSIER_STATUS, PAYMENT_STATUS, ROLE_LABELS, SERVICE_TYPE, TASK_STATUS, SOURCE_LABEL } from '@/lib/labels';
 import NextStep, { type Step } from '@/components/NextStep';
 import EditorialCalendar from '@/components/EditorialCalendar';
 import AdminDocs from '@/components/AdminDocs';
@@ -18,15 +18,54 @@ import ClientAccess from '@/components/ClientAccess';
 
 const PROD_ROLES = ['graphiste', 'community_manager', 'photographe', 'developpeur', 'media_buyer'];
 
+// Corriger la fiche du client (nom, contact, coordonnées, provenance) : responsables et direction
+const CLIENT_EDITORS = ['admin', 'responsable_communication', 'responsable_commercial'];
+function EditClient({ c, onClose, onDone }: { c: any; onClose: () => void; onDone: () => void }) {
+  const run = useAction();
+  const [f, setF] = useState({ name: c.name || '', contact_name: c.contact_name || '', phone: c.phone || '', email: c.email || '', specialty: c.specialty || '', address: c.address || '', maps_url: c.maps_url || '', source: c.source || 'sedentaire', source_detail: c.source_detail || '' });
+  const [busy, setBusy] = useState(false);
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const ok = f.name.trim().length >= 2 && !!(f.phone.trim() || f.email.trim());
+  async function save() {
+    setBusy(true);
+    const body: any = { ...f };
+    // E-mail vidé : on ne touche pas à l'identifiant de l'espace client
+    if (!f.email.trim()) delete body.email;
+    if (!(await run(() => api(`/prospects/${c.id}`, { method: 'PATCH', body }), 'Fiche du client mise à jour', () => { onDone(); onClose(); }))) setBusy(false);
+  }
+  return (
+    <Modal wide title={`Modifier la fiche · ${c.name}`} onClose={onClose}
+      footer={<><button className="btn btn-ghost" onClick={onClose}>Annuler</button><button className="btn btn-primary" disabled={!ok || busy} onClick={save}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button></>}>
+      <div className="grid-2">
+        <label className="field"><span>Entreprise ou client *</span><input className="input" value={f.name} maxLength={160} onChange={set('name')} /></label>
+        <label className="field"><span>Personne à contacter</span><input className="input" value={f.contact_name} maxLength={120} onChange={set('contact_name')} /></label>
+        <label className="field"><span>Téléphone</span><input className="input" type="tel" value={f.phone} maxLength={40} onChange={set('phone')} /></label>
+        <label className="field"><span>E-mail</span><input className="input" type="email" value={f.email} maxLength={160} onChange={set('email')} /></label>
+        <label className="field"><span>Activité</span><input className="input" value={f.specialty} maxLength={120} onChange={set('specialty')} /></label>
+        <label className="field"><span>Adresse</span><input className="input" value={f.address} maxLength={255} onChange={set('address')} /></label>
+        <label className="field"><span>Lien Google Maps</span><input className="input" value={f.maps_url} maxLength={500} onChange={set('maps_url')} placeholder="https://maps.app.goo.gl/…" /></label>
+        <label className="field"><span>Provenance</span><select className="select" value={f.source} onChange={set('source')}>{Object.entries(SOURCE_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+      </div>
+      <label className="field"><span>Apporté par (recommandation, société du groupe…)</span><input className="input" value={f.source_detail} maxLength={160} onChange={set('source_detail')} /></label>
+      {c.email && f.email.trim().toLowerCase() !== String(c.email).toLowerCase() && f.email.trim() && <p className="notice" style={{ margin: 0 }}>Le client se connectera désormais à son espace avec <b>{f.email.trim()}</b>. Son mot de passe ne change pas : prévenez-le.</p>}
+      <small className="sub">Un téléphone ou un e-mail est obligatoire. Ce que le client écrit dans son espace (« Mon profil ») reste à part.</small>
+    </Modal>
+  );
+}
+
 // Coordonnées du client : chaque collaborateur attribué peut le joindre directement
-function ClientCard({ c }: { c: any }) {
+function ClientCard({ c, onDone }: { c: any; onDone: () => void }) {
+  const me = useMe();
+  const [editing, setEditing] = useState(false);
   const phone = c.phone || c.account_phone;
   const email = c.email || c.account_email;
   return (
     <div className="client-card">
-      <h3>Coordonnées du client</h3>
+      <div className="client-card-head"><h3>Coordonnées du client</h3>{CLIENT_EDITORS.includes(me.role) && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(true)}>Modifier</button>}</div>
+      {editing && <EditClient c={c} onClose={() => setEditing(false)} onDone={onDone} />}
       <dl className="kv">
-        <dt>Entreprise</dt><dd>{c.company || c.name}{c.activity && c.activity !== 'Particulier' ? ` · ${c.activity}` : c.specialty ? ` · ${c.specialty}` : ''}</dd>
+        <dt>Entreprise</dt><dd>{c.name}{c.activity && c.activity !== 'Particulier' ? ` · ${c.activity}` : c.specialty ? ` · ${c.specialty}` : ''}{c.company && c.company !== c.name && <span className="sub">Nom dans son espace : {c.company}</span>}</dd>
+        <dt>Provenance</dt><dd>{SOURCE_LABEL[c.source] || '—'}{c.source_detail ? ` · ${c.source_detail}` : ''}</dd>
         <dt>Contact</dt><dd>{c.contact_name || '—'}</dd>
         <dt>Téléphone</dt><dd>{phone ? <a className="link" href={`tel:${phone.replace(/\s/g, '')}`}>{phone}</a> : '—'}</dd>
         <dt>E-mail</dt><dd>{email ? <a className="link" href={`mailto:${email}`}>{email}</a> : '—'}</dd>
@@ -531,7 +570,7 @@ function DossierModal({ id, onClose, onDone, onOpen }: { id: number; onClose: ()
         {d.status !== 'signe' && <><dt>Avancement</dt><dd>{progressText(d.progress)}</dd></>}
         {d.carts?.length > 0 && <><dt>Devis</dt><dd>{d.carts.map((c: any) => c.code).join(', ')} · suit ce dossier</dd></>}
       </dl>
-      {d.client && <ClientCard c={d.client} />}
+      {d.client && <ClientCard c={{ ...d.client, id: d.prospect_id }} onDone={done} />}
       {d.client && <ClientAccess d={d} canManage={canAccess} onDone={done} key={`${d.account?.id}-${d.account?.must_change_password}`} />}
       {d.client && <ClientFiles prospectId={d.prospect_id} dossierId={d.id} hint="Contrat, charte graphique, logos et photos : déposés ici par l’équipe ou par le client depuis son espace. Plus de lien Drive." />}
       {canEdit && d.status !== 'annule' && <EditDossier d={d} onDone={done} key={`${d.status}-${d.payment_status}-${d.offer_id}`} />}
