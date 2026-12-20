@@ -19,6 +19,13 @@ export default function NewQuote({ onClose, onDone, initial = null }: { onClose:
   const [picked, setPicked] = useState<any>(initial);
   const [lines, setLines] = useState<Line[]>([]);
   const [message, setMessage] = useState('');
+  // Service écrit à la main (hors catalogue)
+  const [free, setFree] = useState({ label: '', quantity: 1, price: 0 });
+  const addFree = () => {
+    if (free.label.trim().length < 2 || !free.price) return;
+    setLines((prev) => [...prev, { kind: 'service', ref: `libre-${Date.now()}`, label: free.label.trim(), quantity: Math.max(1, free.quantity), price: free.price }]);
+    setFree({ label: '', quantity: 1, price: 0 });
+  };
   const [code, setCode] = useState('');
   const { data: offers } = useData<any[]>('/offers');
   const { data: services } = useData<any[]>('/services');
@@ -36,11 +43,12 @@ export default function NewQuote({ onClose, onDone, initial = null }: { onClose:
   const setLine = (i: number, patch: Partial<Line>) => setLines(lines.map((l, k) => (k === i ? { ...l, ...patch } : l)));
   const total = lines.filter((l) => l.kind === 'service').reduce((sum, l) => sum + l.price * l.quantity, 0);
   const offer = lines.find((l) => FORMULA.includes(l.kind));
-  const customOk = !lines.some((l) => l.kind === 'custom' && (!l.price || !((l.posts_month || 0) + (l.stories_month || 0) + (l.reels_month || 0))));
+  const customOk = !lines.some((l) => (l.kind === 'custom' && (!l.price || !((l.posts_month || 0) + (l.stories_month || 0) + (l.reels_month || 0)))) || (l.ref.startsWith('libre') && !l.price));
 
   const submit = () => run(async () => {
-    const r = await api('/carts', { body: { prospect_id: picked.id, message, items: lines.map(({ kind, ref, months, quantity, price, posts_month, stories_month, reels_month }) => (
-      kind === 'custom' ? { kind, ref, months, quantity, unit_price: price, posts_month, stories_month, reels_month } : { kind, ref, months, quantity })) } });
+    const r = await api('/carts', { body: { prospect_id: picked.id, message, items: lines.map(({ kind, ref, label, months, quantity, price, posts_month, stories_month, reels_month }) => (
+      kind === 'custom' ? { kind, ref, months, quantity, unit_price: price, posts_month, stories_month, reels_month }
+        : ref.startsWith('libre') ? { kind, ref: 'libre', label, quantity, unit_price: price } : { kind, ref, months, quantity })) } });
     setCode(r.code);
   }, 'Demande de devis enregistrée', onDone);
 
@@ -93,6 +101,12 @@ export default function NewQuote({ onClose, onDone, initial = null }: { onClose:
             }}><option value="">Ajouter une prestation…</option>{devis.map((d) => <option key={d.ref} value={d.ref}>{d.label}</option>)}</select>
           </label>
         </div>
+        <div className="free-line">
+          <label className="field"><span>Service écrit à la main (hors catalogue)</span><input className="input" value={free.label} maxLength={160} onChange={(e) => setFree({ ...free, label: e.target.value })} placeholder="Ex. : Création d’un menu imprimé" onKeyDown={(e) => e.key === 'Enter' && addFree()} /></label>
+          <label className="field"><span>Nombre</span><input className="input" type="number" min={1} value={free.quantity} onChange={(e) => setFree({ ...free, quantity: Math.max(1, Number(e.target.value) || 1) })} /></label>
+          <label className="field"><span>Prix unitaire (DA)</span><input className="input" type="number" min={0} value={free.price || ''} onChange={(e) => setFree({ ...free, price: Math.max(0, Number(e.target.value) || 0) })} onKeyDown={(e) => e.key === 'Enter' && addFree()} /></label>
+          <button type="button" className="btn btn-dark" disabled={free.label.trim().length < 2 || !free.price} onClick={addFree}>+ Ajouter</button>
+        </div>
 
         {lines.length > 0 && (
           <div className="table-wrap"><table className="t">
@@ -100,7 +114,7 @@ export default function NewQuote({ onClose, onDone, initial = null }: { onClose:
             <tbody>
               {lines.map((l, i) => (
                 <tr key={`${l.kind}-${l.ref}`}>
-                  <td><b>{l.label}</b></td>
+                  <td><b>{l.label}</b>{l.ref.startsWith('libre') && <span className="sub">Écrit à la main</span>}</td>
                   <td>
                     {l.kind === 'offer' && <select className="select" style={{ height: 32 }} value={l.months} onChange={(e) => setLine(i, { months: Number(e.target.value) })}><option value={3}>3 mois</option><option value={6}>6 mois</option></select>}
                     {l.kind === 'custom' && (
@@ -112,7 +126,10 @@ export default function NewQuote({ onClose, onDone, initial = null }: { onClose:
                         <label><span>Durée</span><select className="select" value={l.months} onChange={(e) => setLine(i, { months: Number(e.target.value) })}><option value={1}>1 mois</option><option value={3}>3 mois</option><option value={6}>6 mois</option><option value={12}>12 mois</option></select></label>
                       </div>
                     )}
-                    {l.kind === 'service' && <input className="input" style={{ height: 32, width: 80 }} type="number" min={1} value={l.quantity} onChange={(e) => setLine(i, { quantity: Math.max(1, Number(e.target.value) || 1) })} />}
+                    {l.kind === 'service' && <span className="qty-price">
+                      <input className="input" style={{ height: 32, width: 72 }} type="number" min={1} aria-label="Nombre" value={l.quantity} onChange={(e) => setLine(i, { quantity: Math.max(1, Number(e.target.value) || 1) })} />
+                      {l.ref.startsWith('libre') && <><span>×</span><input className="input" style={{ height: 32, width: 110 }} type="number" min={0} aria-label="Prix unitaire" value={l.price} onChange={(e) => setLine(i, { price: Math.max(0, Number(e.target.value) || 0) })} /><span>DA</span></>}
+                    </span>}
                     {l.kind === 'devis' && <span className="sub">Sur devis</span>}
                   </td>
                   <td>{l.kind === 'devis' ? '—' : FORMULA.includes(l.kind) ? `${fmtDA(l.price)} / mois` : fmtDA(l.price * l.quantity)}</td>

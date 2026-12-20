@@ -477,7 +477,8 @@ table.t td .sub, .card p .sub, .kv dd .sub { display: block; font-size: 12.5px; 
   .modal, .modal.wide { max-width: none; border-radius: 20px 20px 0 0; max-height: 94dvh; display: flex; flex-direction: column; }
   .modal-head { padding: 16px 18px; flex: none; }
   .modal-head h3 { font-size: 17px; }
-  .modal-body { padding: 18px; overflow-y: auto; overscroll-behavior: contain; flex: 1 1 auto; min-height: 0; }
+  /* Lignes à leur hauteur réelle : un tableau (liste de clients trouvés…) n'est jamais écrasé, la fenêtre défile */
+  .modal-body { padding: 18px; overflow-y: auto; overscroll-behavior: contain; flex: 1 1 auto; min-height: 0; grid-auto-rows: max-content; align-content: start; }
   .modal-foot { padding: 12px 18px calc(12px + env(safe-area-inset-bottom)); flex-wrap: wrap; flex: none; }
   .modal-foot .btn { flex: 1 1 auto; }
 
@@ -779,3 +780,7 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
 .chain-n { min-width: 30px; height: 30px; border-radius: 9px; background: #fff; display: grid; place-items: center; font-weight: 800; color: var(--danger); flex: none; }
 /* Rapports : toute l'équipe */
 .people-done { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; }
+/* Devis : service écrit à la main */
+.free-line { display: grid; grid-template-columns: minmax(0, 1fr) 90px 150px auto; gap: 10px; align-items: end; }
+.qty-price { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+@media (max-width: 640px) { .free-line { grid-template-columns: 1fr 1fr; } .free-line > :first-child, .free-line > button { grid-column: 1 / -1; } }

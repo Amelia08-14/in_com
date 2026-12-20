@@ -42,6 +42,14 @@ async function priceItems(raw, { allowCustom = false } = {}) {
       if (!o) throw new HttpError(400, 'Formule inconnue');
       const months = [3, 6].includes(Number(it.months)) ? Number(it.months) : 6;
       items.push({ kind: 'offer', ref: o.code, label: `Formule ${o.name}, ${months} mois`, months, quantity: 1, unit_price: o.price_month, total: o.price_month * months });
+    } else if (it.kind === 'service' && it.ref === 'libre') {
+      // Service écrit à la main par l'équipe (hors catalogue) : nom, nombre et prix choisis
+      if (!allowCustom) throw new HttpError(400, 'Service inconnu');
+      const label = String(it.label || '').trim().replace(/\s+/g, ' ').slice(0, 160);
+      const price = Math.min(100000000, Math.max(0, parseInt(it.unit_price, 10) || 0));
+      if (label.length < 2) throw new HttpError(400, 'Service écrit à la main : indiquez son nom');
+      if (!price) throw new HttpError(400, `Service « ${label} » : indiquez son prix`);
+      items.push({ kind: 'service', ref: 'libre', label, months: null, quantity: qty, unit_price: price, total: price * qty });
     } else if (it.kind === 'service') {
       const s = await one('SELECT * FROM services WHERE id=? AND active=1', [Number(it.ref)]);
       if (!s) throw new HttpError(400, 'Service inconnu');
