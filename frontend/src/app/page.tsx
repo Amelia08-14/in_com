@@ -63,7 +63,7 @@ const cell = (v: string) =>
 const ECO = [
   ['IN ACADEMY', 'Les entreprises formées deviennent clientes.'],
   ['IN-CUBATOR', 'Les startups accompagnées se lancent avec nous.'],
-  ['IN PAY', 'Paiement et facturation intégrés.'],
+  ['IN NETWORK', 'Le réseau d’affaires du groupe.'],
   ['IN DEV', 'Sites, CRM et assistants IA.'],
   ['IN EVENT', 'Pilotage des événements.'],
 ];
@@ -325,7 +325,7 @@ export default function Home() {
           <div className="container">
             <div className="foot-top">
               <img src="/brand/logo-light.png" alt="" width={994} height={1092} loading="lazy" />
-              <p className="foot-cta">Une idée ? <a href="#offres" className="link">Composez votre panier</a> ou <a href="#contact" className="link">écrivez-nous</a>.</p>
+              <p className="foot-cta"><span className="foot-cta-q">Une idée ?</span><span><a href="#offres" className="link">Composez votre panier</a> ou <a href="#contact" className="link">écrivez-nous</a>.</span></p>
             </div>
             <ul className="eco">
               {ECO.map(([t, d]) => <li key={t}><b>{t}</b><span>{d}</span></li>)}
@@ -334,7 +334,7 @@ export default function Home() {
           <p className="wordmark" aria-hidden="true">IN COMMUNICATION</p>
           <div className="container">
             <div className="bottom">
-              <span>© {new Date().getFullYear()} IN COMMUNICATION, La Maison IN Groupe</span>
+              <span>© {new Date().getFullYear()} IN COMMUNICATION, filiale de <a href="https://lmig.dz/" target="_blank" rel="noopener noreferrer">IN GROUP</a></span>
               <ul>
                 <li><a href="#expertises">Expertises</a></li>
                 <li><a href="#offres">Offres</a></li>

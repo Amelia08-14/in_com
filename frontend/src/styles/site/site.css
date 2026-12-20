@@ -385,9 +385,13 @@ html[data-nav="solid"] .brand .on-light { opacity: 1; }
 
 /* ───────── Pied de page ───────── */
 .foot { background: var(--night); color: var(--on-night-muted); padding-top: var(--section-gap-s); overflow: clip; }
-.foot-top { display: flex; align-items: center; gap: var(--space-xl); flex-wrap: wrap; }
+.foot-top { display: flex; align-items: flex-start; gap: var(--space-xl); flex-wrap: wrap; }
 .foot-top img { height: clamp(80px, 9vw, 130px); width: auto; filter: drop-shadow(0 20px 30px rgb(0 0 0 / .4)); }
-.foot-cta { font-family: var(--font-display); font-size: var(--text-2xl); color: var(--on-night); font-weight: 600; max-width: 26ch; line-height: 1.2; }
+/* Appel à l'action : deux lignes calées sur la hauteur du carré du logo (sans sa pointe, environ 20 % du bas) */
+.foot-cta { --logo-h: clamp(80px, 9vw, 130px); height: calc(var(--logo-h) * .8); margin: 0; align-self: flex-start; display: flex; flex-direction: column; justify-content: space-between;
+  font-family: var(--font-display); color: var(--on-night); font-weight: 600; font-size: clamp(17px, 1.75vw, 25px); line-height: 1.2; }
+.foot-cta-q { font-size: clamp(36px, 4.2vw, 60px); line-height: .95; }
+@media (max-width: 40rem) { .foot-cta { height: auto; gap: 10px; } }
 .foot .link { color: var(--on-night); }
 .foot .eco { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--gap-columns); margin-block: var(--space-2xl) 0; list-style: none; padding: 0; }
 .foot .eco li { border-top: 1px solid var(--night-rule); padding-top: var(--space-sm); display: grid; gap: 4px; font-size: var(--text-sm); }
