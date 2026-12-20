@@ -174,15 +174,47 @@ function ClientsView({ range, onPick }: { range: { from: string; to: string }; o
   );
 }
 
+// Toute l'équipe (direction, responsable communication) : ce que chacun a fait sur la période, quel que soit son rôle
+function PeopleView({ range }: { range: { from: string; to: string } }) {
+  const { data } = useData<any[]>(`/pilotage/equipe${qs(range)}`, [range.from, range.to]);
+  if (!data) return null;
+  const roles = (p: any) => p.roles.map((r: string) => ROLE_LABELS[r] || r).join(' · ');
+  function exportCsv() {
+    const cell = (v: any) => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const head = ['Personne', 'Rôles', 'Appels et visites', 'Signatures', 'Fiches créées', 'Devis', 'Deals gagnés', 'Contenus rendus', 'Validations', 'Retours demandés', 'Publications', 'Encaissements (DA)', 'Échanges client', 'Rapports du jour', 'Tâches ouvertes', 'En retard', 'À surveiller'];
+    const lines = [head, ...(data || []).map((p) => [p.name, roles(p), p.calls, p.signed, p.new_clients, p.quotes, p.won, p.delivered, p.validated, p.refused, p.published, p.cashed, p.exchanges, p.day_reports, p.open, p.late, p.alerts.join(' · ')])];
+    const url = URL.createObjectURL(new Blob([`\uFEFF${lines.map((l) => l.map(cell).join(';')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a'); a.href = url; a.download = `equipe-${range.from}-${range.to}.csv`; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+  return (
+    <>
+      <div className="filters"><p className="progress-line" style={{ margin: 0, flex: '1 1 260px' }}>Ce que chaque personne a fait sur la période, quel que soit son rôle. Les personnes à surveiller sont en premier.</p>
+        <button className="btn btn-ghost btn-sm" onClick={exportCsv}>Exporter (Excel)</button></div>
+      <div className="team-grid">
+        {data.map((p) => (
+          <div key={p.id} className={`team-card ${p.alerts.length ? 'client-card alert' : ''}`} style={{ cursor: 'default' }}>
+            <span className="team-top"><span><b>{p.name}</b><small>{roles(p)}</small></span>
+              <span className={`badge ${p.late ? 'danger' : p.alerts.length ? 'warn' : 'ok'}`}>{p.late ? `${p.late} en retard` : p.alerts.length ? 'À surveiller' : 'À jour'}</span></span>
+            {p.done.length ? <span className="people-done">{p.done.map((d: string) => <span key={d}>· {d}</span>)}</span> : null}
+            <small>{p.open ? `${p.open} tâche${p.open > 1 ? 's' : ''} ouverte${p.open > 1 ? 's' : ''}` : 'Aucune tâche ouverte'}{p.last_at ? ` · dernière activité : ${fmtDate(p.last_at, true)}` : ''}</small>
+            {p.alerts.length > 0 && <ul className="client-alerts">{p.alerts.map((a: string) => <li key={a}>{a}</li>)}</ul>}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
 export default function Suivi() {
   const me = useMe();
   const manager = MANAGERS.includes(me.role);
-  const [tab, setTab] = useState(manager ? 'equipe' : 'semaine');
+  const [tab, setTab] = useState(manager ? (['admin', 'responsable_communication'].includes(me.role) ? 'toute' : 'equipe') : 'semaine');
   // Lien direct vers un onglet : /dashboard/suivi?onglet=clients
   useEffect(() => { const o = new URLSearchParams(window.location.search).get('onglet'); if (o) setTab(o); }, []);
   const stats = ['graphiste', 'photographe'].includes(me.role);
   const items: [string, string][] = manager
-    ? [['equipe', 'Par personne'], ['clients', 'Par client'], ['semaine', 'Semaine'], ['rapports', 'Rapports'], ['bilan', 'Bilan'], ['graphistes', 'Graphistes']]
+    ? [...(['admin', 'responsable_communication'].includes(me.role) ? [['toute', 'Toute l’équipe'] as [string, string]] : []), ['equipe', 'Production'], ['clients', 'Par client'], ['semaine', 'Semaine'], ['rapports', 'Rapports'], ['bilan', 'Bilan'], ['graphistes', 'Graphistes']]
     : [['semaine', 'Ma semaine'], ['rapports', 'Mes rapports'], ['bilan', 'Bilan'], ...(stats ? [['chiffres', 'Mes chiffres'] as [string, string]] : [])];
   const embedded = ['bilan', 'graphistes', 'chiffres'].includes(tab);
   const [user, setUser] = useState('');
@@ -200,13 +232,14 @@ export default function Suivi() {
         sub={manager ? 'Toute l’équipe et tous les clients au même endroit : qui fait quoi, ce qui est en retard, les retours des clients et les échanges.' : 'Organisez vos tâches jour par jour, notez votre avancement, vos échanges avec le client et votre rapport du jour.'} />
       <Tabs value={tab} onChange={setTab} items={items} />
       {!embedded && <div className="filters">
-        {manager && !['equipe', 'clients'].includes(tab) && <select className="select" value={user} onChange={(e) => setUser(e.target.value)} aria-label="Collaborateur"><option value="">Toute l’équipe</option>{people?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
-        {!['equipe', 'clients'].includes(tab) && <select className="select" value={client} onChange={(e) => setClient(e.target.value)} aria-label="Client"><option value="">Tous les clients</option>{clients.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
+        {manager && !['equipe', 'clients', 'toute'].includes(tab) && <select className="select" value={user} onChange={(e) => setUser(e.target.value)} aria-label="Collaborateur"><option value="">Toute l’équipe</option>{people?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
+        {!['equipe', 'clients', 'toute'].includes(tab) && <select className="select" value={client} onChange={(e) => setClient(e.target.value)} aria-label="Client"><option value="">Tous les clients</option>{clients.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
         {tab !== 'semaine' && <>
           <input className="input" type="date" value={range.from} max={range.to} onChange={(e) => e.target.value && setRange({ ...range, from: e.target.value })} aria-label="Du" />
           <input className="input" type="date" value={range.to} min={range.from} onChange={(e) => e.target.value && setRange({ ...range, to: e.target.value })} aria-label="Au" />
         </>}
       </div>}
+      {tab === 'toute' && manager && <PeopleView range={range} />}
       {tab === 'clients' && manager && <ClientsView range={range} onPick={(id) => { setClient(id); setTab('rapports'); }} />}
       {embedded && <div className="embedded">{tab === 'bilan' ? <Planning /> : tab === 'graphistes' ? <EquipeGd /> : <MonReporting />}</div>}
       {tab === 'equipe' && manager && <TeamView range={range} onPick={(id) => { setUser(id); setTab('rapports'); }} />}

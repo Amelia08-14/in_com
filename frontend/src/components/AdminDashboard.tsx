@@ -6,6 +6,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { api, fmtDate } from '@/lib/api';
+import { useMe } from '@/lib/me';
+import Chain from '@/components/Chain';
 import { DOSSIER_STATUS, REASON_LABEL, ROLE_LABELS } from '@/lib/labels';
 
 const fmtN = (n: number) => Number(n || 0).toLocaleString('fr-FR');
@@ -190,6 +192,7 @@ export default function AdminDashboard({ data, period, setPeriod, range, setRang
   data: any; period: number; setPeriod: (p: number) => void; range: Range; setRange: (r: Range) => void; name: string; roleLabel?: string;
 }) {
   // Période libre : deux dates, appliquées ensemble
+  const me = useMe();
   const [picking, setPicking] = useState(false);
   const [draft, setDraft] = useState<{ from: string; to: string }>({ from: '', to: '' });
   const openPicker = () => { setDraft(range || { from: data?.from || '', to: data?.to || '' }); setPicking(!picking); };
@@ -292,6 +295,8 @@ export default function AdminDashboard({ data, period, setPeriod, range, setRang
           ))}
         </div>
       )}
+
+      {me.role === 'admin' && <Chain />}
 
       <div className="hl-grid">
         {data.headline.filter((h: any) => show(`kpi_${h.key}`)).map((h: any) => (

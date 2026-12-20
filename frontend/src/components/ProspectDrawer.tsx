@@ -85,7 +85,7 @@ export default function ProspectDrawer({ id, onClose, onChanged }: { id: number;
           )}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Badge map={PROSPECT_LABEL} value={p.label} />
-            <span className="badge neutral">{SOURCE_LABEL[p.source]}</span>
+            <span className="badge neutral">{SOURCE_LABEL[p.source]}{p.source_detail ? ` · ${p.source_detail}` : ''}</span>
             {p.contract_no && <span className="badge accent">Contrat N° {p.contract_no}</span>}
             {p.offer && <span className="badge navy">Offre {p.offer}</span>}
           </div>

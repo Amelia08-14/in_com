@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Badge, Modal, PageHead, Tabs, useAction, useData, useToast, Empty } from '@/components/ui';
 import { API_URL, api, fmtDA, fmtDate, getToken } from '@/lib/api';
 import { useMe } from '@/lib/me';
+import NewClient, { NEW_CLIENT_ROLES } from '@/components/NewClient';
 import { CC_STANDBY, DOSSIER_FLOW, DOSSIER_STATUS, PAYMENT_STATUS, ROLE_LABELS, SERVICE_TYPE, TASK_STATUS } from '@/lib/labels';
 import NextStep, { type Step } from '@/components/NextStep';
 import EditorialCalendar from '@/components/EditorialCalendar';
@@ -575,6 +576,7 @@ export default function Dossiers() {
   const { data: rows, reload } = useData<any[]>('/dossiers');
   const [tab, setTab] = useState('tous');
   const [open, setOpen] = useState<number | null>(null);
+  const [newClient, setNewClient] = useState(false);
   const [adding, setAdding] = useState(false);
   const suspended = (d: any) => !!d.suspended_at && d.status !== 'annule';
   const upcoming = (d: any) => !!d.launch_date && String(d.launch_date).slice(0, 10) >= dayStr(new Date());
@@ -588,7 +590,7 @@ export default function Dossiers() {
     <>
       <PageHead
         title={me.role === 'client' ? 'Mes projets' : 'Dossiers clients'}
-        actions={<>{EDITORS.includes(me.role) && <button className="btn btn-primary" onClick={() => setAdding(true)}>+ Ajouter une prestation</button>}{EXPORTERS.includes(me.role) && <button className="btn btn-ghost" onClick={() => exportDossiers(tab).catch((e) => alert(e.message))}>Exporter (Excel)</button>}</>}
+        actions={<>{NEW_CLIENT_ROLES.includes(me.role) && <button className="btn btn-primary" onClick={() => setNewClient(true)}>+ Nouveau client</button>}{EDITORS.includes(me.role) && <button className={`btn ${NEW_CLIENT_ROLES.includes(me.role) ? 'btn-dark' : 'btn-primary'}`} onClick={() => setAdding(true)}>+ Ajouter une prestation</button>}{EXPORTERS.includes(me.role) && <button className="btn btn-ghost" onClick={() => exportDossiers(tab).catch((e) => alert(e.message))}>Exporter (Excel)</button>}</>}
         sub={me.role === 'client' ? 'Suivez chaque prestation, de la signature à la livraison. Vous validez chaque contenu dans « À valider ».'
           : 'Signé → paiement confirmé (équipe et tâches attribuées toutes seules) → En production (validation conception par conception) → Livré dès que le mois ou le projet est produit.'}
       />
@@ -622,6 +624,7 @@ export default function Dossiers() {
       )}
       {open && <DossierModal key={open} id={open} onClose={() => setOpen(null)} onDone={reload} onOpen={setOpen} />}
       {adding && <AddPrestation onClose={() => setAdding(false)} onDone={(id) => { reload(); setOpen(id); }} />}
+      {newClient && <NewClient onClose={() => setNewClient(false)} onDone={() => reload()} />}
     </>
   );
 }

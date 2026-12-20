@@ -6,6 +6,7 @@ import ProspectDrawer from '@/components/ProspectDrawer';
 import { qs, fmtDate } from '@/lib/api';
 import { useMe } from '@/lib/me';
 import { PROSPECT_LABEL, SOURCE_LABEL } from '@/lib/labels';
+import NewClient, { NEW_CLIENT_ROLES } from '@/components/NewClient';
 
 export default function Univers() {
   const me = useMe();
@@ -15,6 +16,7 @@ export default function Univers() {
   const { data: contracts } = useData<any>('/contracts/last');
   const { data: sectors } = useData<any[]>('/sectors');
   const [open, setOpen] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
 
   return (
@@ -22,7 +24,9 @@ export default function Univers() {
       <PageHead
         title="Univers"
         sub={me.role === 'commercial_terrain' ? 'Les prospects de vos secteurs, les fiches sans secteur et celles que vous avez déjà visitées, avec tout leur historique.' : 'Tous les prospects et clients, tous secteurs confondus.'}
+        actions={NEW_CLIENT_ROLES.includes(me.role) ? <button className="btn btn-primary" onClick={() => setAdding(true)}>+ Nouveau client</button> : undefined}
       />
+      {adding && <NewClient onClose={() => setAdding(false)} onDone={(id) => { reload(); if (id) setOpen(id); }} />}
       {contracts && (
         <div className="contract-strip">
           <div className="next">N° {contracts.next}<small>prochain numéro de contrat</small></div>
@@ -60,7 +64,7 @@ export default function Univers() {
                   <td>{p.contract_no ? <b>N° {p.contract_no}</b> : '—'}</td>
                   <td><Badge map={PROSPECT_LABEL} value={p.label} /></td>
                   <td>{p.sector || '—'}</td>
-                  <td>{SOURCE_LABEL[p.source]}</td>
+                  <td>{SOURCE_LABEL[p.source]}{p.source_detail && <span className="sub">{p.source_detail}</span>}</td>
                   <td>{p.visits}</td><td>{p.relances}</td><td>{p.deals_count}</td>
                   <td>{fmtDate(p.last_contact)}</td>
                 </tr>

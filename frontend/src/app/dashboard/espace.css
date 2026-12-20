@@ -758,3 +758,24 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
 .client-card.alert { border-color: #f3c3b0; }
 .client-quote { font-style: italic; overflow-wrap: anywhere; }
 .client-alerts { list-style: none; margin: 0; padding: 8px 10px; display: grid; gap: 3px; border-radius: 10px; background: var(--danger-soft, #fdeceb); color: var(--danger, #b42318); font-size: 13px; font-weight: 600; }
+/* Nouveau client : étape suivante */
+.next-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px; }
+.next-list .chip-btn { border-radius: 12px; display: grid; gap: 2px; padding: 10px 12px; }
+.next-list .chip-btn small { color: var(--muted); font-size: 12.5px; }
+/* Direction : ce qui attend une décision, étape par étape */
+.chain { margin-bottom: 18px; }
+.chain-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+.chain-steps > li { border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: grid; gap: 8px; align-content: start; background: #fff; }
+.chain-steps > li.ok { opacity: .75; }
+.chain-head { display: flex; align-items: center; gap: 8px; }
+.chain-head .badge { margin-left: auto; }
+.chain-num { width: 24px; height: 24px; border-radius: 50%; background: var(--navy); color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; flex: none; }
+.chain-item { display: flex; gap: 10px; align-items: flex-start; padding: 9px 10px; border-radius: 10px; background: var(--warn-soft); color: inherit; text-decoration: none; }
+.chain-item:hover { outline: 2px solid var(--orange); }
+.chain-item > span:last-child { display: grid; gap: 2px; min-width: 0; }
+.chain-item b { font-size: 14px; }
+.chain-item small { font-size: 12.5px; color: var(--ink-2, #3b4462); overflow-wrap: anywhere; }
+.chain-item .chain-who { color: var(--muted); }
+.chain-n { min-width: 30px; height: 30px; border-radius: 9px; background: #fff; display: grid; place-items: center; font-weight: 800; color: var(--danger); flex: none; }
+/* Rapports : toute l'équipe */
+.people-done { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; }

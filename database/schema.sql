@@ -100,7 +100,8 @@ CREATE TABLE prospects (
   maps_url VARCHAR(500),
   address VARCHAR(255),
   sector_id INT,
-  source ENUM('cold_mailing','ads','sedentaire','terrain','site') NOT NULL DEFAULT 'sedentaire',
+  source ENUM('cold_mailing','ads','sedentaire','terrain','site','recommandation','reseau','direction','autre') NOT NULL DEFAULT 'sedentaire',
+  source_detail VARCHAR(160) NULL,        -- qui a apporté le client (recommandation, réseau, autre)
   label ENUM('prospect','qualifie','promesse','a_eviter','client') NOT NULL DEFAULT 'prospect',
   offer_id INT NULL,
   documents_url VARCHAR(500),

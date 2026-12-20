@@ -70,7 +70,7 @@ router.get('/prospects', allow(...COMMERCIAL, 'responsable_communication', 'char
 }));
 
 // Recherche rapide par nom (formulaire de reporting)
-router.get('/prospects/lookup', allow(...COMMERCIAL), wrap(async (req, res) => {
+router.get('/prospects/lookup', allow(...COMMERCIAL, 'responsable_communication'), wrap(async (req, res) => {
   const name = (req.query.name || '').trim();
   if (name.length < 2) return res.json([]);
   const rows = await q(
@@ -134,6 +134,50 @@ router.get('/sectors', wrap(async (req, res) => {
 // ───────── Reporting quotidien ─────────
 // Une déclaration à la fois par commercial : deux envois simultanés (double appui, réseau lent) passent l'un après l'autre,
 // et le second est reconnu comme doublon (un seul processus API, voir ecosystem.config.js)
+// ───────── Ajouter un client directement ─────────
+// Un client peut arriver par le site, par un commercial, ou par une autre personne (recommandation, réseau IN GROUP,
+// la direction…). La direction, la responsable communication et le responsable commercial créent alors sa fiche
+// eux-mêmes, en notant d'où il vient ; ensuite ils lui font un devis ou déclarent directement la signature.
+const DIRECT_SOURCES = ['site', 'sedentaire', 'terrain', 'recommandation', 'reseau', 'direction', 'autre', 'ads', 'cold_mailing'];
+const NEEDS_DETAIL = ['recommandation', 'reseau', 'autre'];
+router.post('/clients/new', allow('responsable_communication', 'responsable_commercial'), wrap(async (req, res) => {
+  const b = req.body || {};
+  const p = b.prospect || {};
+  const clean = (v, n) => String(v ?? '').trim().slice(0, n);
+  const name = clean(p.name, 160);
+  const phone = clean(p.phone, 40);
+  const email = clean(p.email, 160).toLowerCase();
+  if (name.length < 2) throw new HttpError(400, 'Indiquez le nom de l’entreprise ou du client');
+  if (!phone && !email) throw new HttpError(400, 'Indiquez au moins un téléphone ou un e-mail');
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Adresse e-mail invalide');
+  const source = DIRECT_SOURCES.includes(b.source) ? b.source : null;
+  if (!source) throw new HttpError(400, 'Indiquez d’où vient ce client');
+  const detail = clean(b.source_detail, 160);
+  if (NEEDS_DETAIL.includes(source) && detail.length < 2) throw new HttpError(400, 'Précisez qui a apporté ce client');
+  const sign = b.next === 'signe';
+  if (sign) {
+    const hasDocs = !!clean(b.documents_url, 500) || (Array.isArray(b.file_ids) && b.file_ids.length > 0);
+    if (!hasDocs) throw new HttpError(400, 'Ajoutez la photo ou le PDF du contrat signé');
+    if (!b.offer_id) throw new HttpError(400, 'Choisissez la formule signée : un pack ou une formule sur mesure');
+  }
+  // Doublon : même nom, même téléphone ou même e-mail. On prévient, sauf si l'utilisateur confirme que c'est un autre client.
+  if (!b.force) {
+    const dup = await one(
+      `SELECT name, label FROM prospects WHERE name=? OR (?<>'' AND phone=?) OR (?<>'' AND email=?) ORDER BY id LIMIT 1`, [name, phone, phone, email, email]);
+    if (dup) throw new HttpError(409, `${dup.name} est déjà dans le CRM. Cherchez sa fiche dans Univers, ou confirmez qu’il s’agit d’un autre client.`);
+  }
+  const r = await q(
+    "INSERT INTO prospects (name, contact_name, specialty, phone, email, address, source, source_detail, label, created_by) VALUES (?,?,?,?,?,?,?,?, 'qualifie', ?)",
+    [name, clean(p.contact_name, 120) || null, clean(p.specialty, 120) || null, phone || null, email || null, clean(p.address, 255) || null, source, detail || null, req.user.id]);
+  const pid = r.insertId;
+  let signed = null;
+  if (sign) {
+    signed = await signClient(pid, req.user.id, { documents_url: b.documents_url, offer_id: b.offer_id, service_type: b.service_type, custom: b.custom, extras: b.extras,
+      engagement_months: b.engagement_months, file_ids: b.file_ids, contract_no: b.contract_no, client_email: b.client_email || email || null });
+  }
+  res.json({ ok: true, prospect_id: pid, prospect: { id: pid, name, phone, email }, signed });
+}));
+
 const queues = new Map();
 function oneAtATime(key, fn) {
   const next = (queues.get(key) || Promise.resolve()).catch(() => {}).then(fn);

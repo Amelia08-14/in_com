@@ -9,7 +9,7 @@ import Commandes from '../commandes/page';
 
 const ALL: [string, string, string[]][] = [
   ['demandes', 'Demandes à rappeler', ['admin', 'responsable_commercial', 'commercial_sedentaire']],
-  ['paniers', 'Paniers et devis', ['admin', 'responsable_commercial', 'commercial_sedentaire', 'commercial_terrain']],
+  ['paniers', 'Paniers et devis', ['admin', 'responsable_commercial', 'commercial_sedentaire', 'commercial_terrain', 'responsable_communication']],
   ['commandes', 'Commandes client', ['admin', 'responsable_commercial', 'commercial_sedentaire', 'recouvrement']],
 ];
 

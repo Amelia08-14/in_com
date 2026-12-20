@@ -29,7 +29,8 @@ export const PROSPECT_LABEL: L = {
 };
 
 export const SOURCE_LABEL: Record<string, string> = {
-  cold_mailing: 'Cold mailing', ads: 'Sponsoring / Ads', sedentaire: 'Prospection sédentaire', terrain: 'Prospection terrain', site: 'Site web',
+  site: 'Site web', sedentaire: 'Prospection sédentaire', terrain: 'Prospection terrain', recommandation: 'Recommandation', reseau: 'Réseau IN GROUP',
+  direction: 'Direction', autre: 'Autre', ads: 'Sponsoring / Ads', cold_mailing: 'Cold mailing',
 };
 
 export const REASON_LABEL: Record<string, string> = {

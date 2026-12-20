@@ -18,7 +18,8 @@ const DEVIS = {
 };
 
 const STATUS = ['recue', 'contactee', 'devis_envoye', 'confirmee', 'en_production', 'livree', 'annulee'];
-const STAFF = ['admin', 'responsable_commercial', 'commercial_sedentaire', 'commercial_terrain'];
+// Devis : l'équipe commerciale, et aussi la responsable communication pour les clients qu'elle suit elle-même
+const STAFF = ['admin', 'responsable_commercial', 'commercial_sedentaire', 'commercial_terrain', 'responsable_communication'];
 
 // Code lisible au téléphone : pas de 0/O ni de 1/I
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
