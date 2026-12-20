@@ -1,0 +1,12 @@
+/* Vidéos « Comment utiliser votre espace » : ordinateur (16:9) et téléphone (vertical) côte à côte */
+.guide-videos { display: grid; grid-template-columns: minmax(0, 2.6fr) minmax(0, 1fr); gap: 18px; align-items: start; margin-bottom: 18px; }
+.guide-videos figure { margin: 0; display: grid; gap: 8px; }
+.guide-videos figcaption { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 14px; }
+.guide-videos figcaption span { color: var(--muted, #667085); font-size: 13px; }
+.guide-videos video { width: 100%; border-radius: 14px; background: #001042; display: block; }
+.guide-phone video { max-height: 78vh; object-fit: contain; }
+.guide-links { display: flex; flex-wrap: wrap; gap: 10px; }
+.guide-public { padding-block: 32px 56px; }
+.guide-public .lead { max-width: 62ch; margin-bottom: 24px; }
+.guide-cta { margin-top: 8px; }
+@media (max-width: 760px) { .guide-videos { grid-template-columns: 1fr; } .guide-phone { max-width: 360px; justify-self: center; width: 100%; } }

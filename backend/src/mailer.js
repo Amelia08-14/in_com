@@ -78,4 +78,13 @@ async function sendAccessEmail(user, password) {
   }
 }
 
-module.exports = { sendNotificationEmail, sendAccessEmail };
+// Campagnes e-mailing : un e-mail complet (HTML déjà mis en page). Lève une erreur si l'envoi échoue,
+// pour que la campagne la note et s'arrête après plusieurs échecs de suite.
+const isEmailConfigured = () => !!process.env.SMTP_HOST;
+async function sendRawEmail({ to, subject, html, text, replyTo, headers }) {
+  const t = getTransport();
+  if (!t) throw new Error('Aucune messagerie (SMTP) n’est configurée sur le serveur');
+  await t.sendMail({ from: process.env.MAIL_FROM || process.env.SMTP_USER, to, subject, html, text, replyTo, headers });
+}
+
+module.exports = { sendNotificationEmail, sendAccessEmail, isEmailConfigured, sendRawEmail };
