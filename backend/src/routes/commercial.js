@@ -164,8 +164,6 @@ router.post('/clients/new', allow('responsable_communication', 'responsable_comm
   if (NEEDS_DETAIL.includes(source) && detail.length < 2) throw new HttpError(400, 'Précisez qui a apporté ce client');
   const sign = b.next === 'signe';
   if (sign) {
-    const hasDocs = !!clean(b.documents_url, 500) || (Array.isArray(b.file_ids) && b.file_ids.length > 0);
-    if (!hasDocs) throw new HttpError(400, 'Ajoutez la photo ou le PDF du contrat signé');
     if (!b.offer_id) throw new HttpError(400, 'Choisissez la formule signée : un pack ou une formule sur mesure');
   }
   // Doublon : même nom, même téléphone ou même e-mail. On prévient, sauf si l'utilisateur confirme que c'est un autre client.
@@ -202,12 +200,8 @@ router.post('/reports', allow('commercial_sedentaire', 'commercial_terrain', 're
     : isManager(u) && ['appel', 'visite'].includes(req.body.channel) ? req.body.channel : 'appel';
   if (!reason) throw new HttpError(400, 'Raison obligatoire');
   if (!REASONS.includes(reason)) throw new HttpError(400, 'Raison inconnue');
-  // « Client signé » : formule et documents exigés avant tout enregistrement
-  const hasDocs = !!documents_url || (Array.isArray(req.body.file_ids) && req.body.file_ids.length > 0);
-  if (reason === 'signe' && (!hasDocs || !req.body.offer_id)) {
-    throw new HttpError(400, !hasDocs ? 'Documents obligatoires pour un client signé : ajoutez la photo ou le PDF du contrat'
-      : 'Choisissez la formule signée : un pack ou une formule sur mesure');
-  }
+  // « Client signé » : la formule est exigée ; le contrat et les documents peuvent être ajoutés après
+  if (reason === 'signe' && !req.body.offer_id) throw new HttpError(400, 'Choisissez la formule signée : un pack ou une formule sur mesure');
 
   let pid = prospect_id;
   let isNew = false;
@@ -385,10 +379,7 @@ router.post('/deals/:id/outcome', allow(...COMMERCIAL), wrap(async (req, res) =>
   if (!deal) throw new HttpError(404, 'Deal introuvable');
   if (!isManager(req.user) && deal.assigned_to !== req.user.id) throw new HttpError(403, 'Deal non attribué');
   if (!['reprogrammer', 'gagne', 'perdu', 'a_relancer'].includes(outcome)) throw new HttpError(400, 'Issue invalide');
-  const hasDocs = !!documents_url || (Array.isArray(req.body.file_ids) && req.body.file_ids.length > 0);
-  if (outcome === 'gagne' && (!hasDocs || !req.body.offer_id)) {
-    throw new HttpError(400, !hasDocs ? 'Documents obligatoires pour un client signé : ajoutez la photo ou le PDF du contrat' : 'Choisissez la formule signée : un pack ou une formule sur mesure');
-  }
+  if (outcome === 'gagne' && !req.body.offer_id) throw new HttpError(400, 'Choisissez la formule signée : un pack ou une formule sur mesure');
   // Même issue renvoyée dans les 3 minutes (connexion lente) : déjà enregistrée
   const dupOutcome = await one(
     "SELECT id FROM reports WHERE user_id=? AND prospect_id=? AND reason='issue_deal' AND outcome=? AND created_at >= NOW() - INTERVAL 3 MINUTE LIMIT 1",

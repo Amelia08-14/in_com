@@ -74,6 +74,7 @@ CREATE TABLE offers (
   posts_month INT NOT NULL DEFAULT 0,
   stories_month INT NOT NULL DEFAULT 0,
   reels_month INT NOT NULL DEFAULT 0,
+  networks VARCHAR(200) NULL,          -- formule sur mesure : réseaux sociaux choisis, séparés par des virgules
   features TEXT,
   pitch VARCHAR(255) NULL,             -- description affichée sur le site
   objective VARCHAR(255) NULL,         -- objectif de l'offre
@@ -471,6 +472,7 @@ CREATE TABLE cart_items (
   posts_month INT NULL,                    -- quotas mensuels d'une formule sur mesure
   stories_month INT NULL,
   reels_month INT NULL,
+  networks VARCHAR(200) NULL,              -- réseaux sociaux de la formule sur mesure
   FOREIGN KEY (cart_id) REFERENCES carts(id) ON DELETE CASCADE
 );
 

@@ -134,7 +134,7 @@ router.get('/:id', wrap(async (req, res) => {
     throw new HttpError(403, 'Dossier non attribué');
   }
   const history = await q('SELECT h.*, u.name AS user_name FROM dossier_history h LEFT JOIN users u ON u.id=h.user_id WHERE dossier_id=? ORDER BY h.created_at DESC, h.id DESC', [d.id]);
-  const offer = d.offer_id ? await one('SELECT id, name, price_month, posts_month, stories_month, reels_month, custom_dossier_id FROM offers WHERE id=?', [d.offer_id]) : null;
+  const offer = d.offer_id ? await one('SELECT id, name, price_month, posts_month, stories_month, reels_month, networks, custom_dossier_id FROM offers WHERE id=?', [d.offer_id]) : null;
   const items = await q('SELECT id, service_id, label, quantity, unit_price, total FROM dossier_items WHERE dossier_id=? ORDER BY id', [d.id]);
   // Avancement du mois (abonnement) ou du projet : de quoi dire à chacun où en est la production
   const monthly = d.service_type === 'abonnement';

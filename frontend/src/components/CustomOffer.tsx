@@ -5,7 +5,26 @@
 import { useData } from '@/components/ui';
 import { fmtDA } from '@/lib/api';
 
-export const EMPTY_CUSTOM = { posts_month: 0, stories_month: 0, reels_month: 0, price_month: 0, items: [] as any[] };
+export const EMPTY_CUSTOM = { posts_month: 0, stories_month: 0, reels_month: 0, price_month: 0, networks: [] as string[], items: [] as any[] };
+
+// Réseaux sociaux d'une formule sur mesure (même liste que le serveur)
+export const NETWORKS = ['Facebook', 'Instagram', 'TikTok', 'LinkedIn', 'YouTube', 'Snapchat', 'X (Twitter)', 'Google Business'];
+export const toNetworks = (v: any): string[] => (Array.isArray(v) ? v : String(v || '').split(',')).map((x: string) => x.trim()).filter(Boolean);
+
+export function NetworkPicker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const on = (n: string) => value.includes(n);
+  return (
+    <div className="field">
+      <span>Réseaux sociaux</span>
+      <div className="reason-list" role="group" aria-label="Réseaux sociaux">
+        {NETWORKS.map((n) => (
+          <button type="button" key={n} aria-pressed={on(n)} className={`chip-btn ${on(n) ? 'on' : ''}`}
+            onClick={() => onChange(on(n) ? value.filter((x) => x !== n) : NETWORKS.filter((x) => x === n || value.includes(x)))}>{n}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
 // Prête : au moins un quota ou un service, et un prix (mensuel ou des services)
 export function customReady(c: any) {
   if (!c) return false;
@@ -61,12 +80,13 @@ export default function CustomOffer({ c, setC }: { c: any; setC: (c: any) => voi
   return (
     <div className="custom-offer">
       <h3>Formule sur mesure</h3>
-      <div className="grid-3" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
+      <div className="grid-3 custom-grid">
         <label className="field"><span>Posts par mois</span><input className="input" type="number" min={0} value={c.posts_month} onChange={num('posts_month')} /></label>
         <label className="field"><span>Stories par mois</span><input className="input" type="number" min={0} value={c.stories_month} onChange={num('stories_month')} /></label>
         <label className="field"><span>Reels par mois</span><input className="input" type="number" min={0} value={c.reels_month} onChange={num('reels_month')} /></label>
         <label className="field"><span>Prix mensuel (DA HT)</span><input className="input" type="number" min={0} value={c.price_month} onChange={num('price_month')} /></label>
       </div>
+      <NetworkPicker value={toNetworks(c.networks)} onChange={(networks) => setC({ ...c, networks })} />
       <p className="hint">Les quotas mensuels sont découpés en tâches quotidiennes pour le graphiste, comme pour une offre.</p>
       <ServiceLines title="Services inclus et leur nombre" lines={c.items} setLines={(items) => setC({ ...c, items })} />
       <p className="custom-total">Mensuel : <b>{fmtDA(Number(c.price_month) || 0)}</b></p>

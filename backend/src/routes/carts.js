@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const { q, one } = require('../db');
 const { auth, allow } = require('../auth');
 const { notify, wrap, HttpError } = require('../util');
-const { newLead, markLeadHandled, signClient } = require('../flow');
+const { newLead, markLeadHandled, signClient, cleanNetworks } = require('../flow');
 
 // Prestations sur devis (pas de prix public)
 const DEVIS = {
@@ -62,8 +62,9 @@ async function priceItems(raw, { allowCustom = false } = {}) {
       if (!price) throw new HttpError(400, 'Formule sur mesure : indiquez le prix mensuel');
       const months = [1, 3, 6, 12].includes(Number(it.months)) ? Number(it.months) : 6;
       const parts = [posts && `${posts} posts`, stories && `${stories} stories`, reels && `${reels} reels`].filter(Boolean).join(' · ');
-      items.push({ kind: 'custom', ref: 'custom', label: `Formule sur mesure : ${parts}, ${months} mois`, months, quantity: 1, unit_price: price, total: price * months,
-        posts_month: posts, stories_month: stories, reels_month: reels });
+      const networks = cleanNetworks(it.networks);
+      items.push({ kind: 'custom', ref: 'custom', label: `Formule sur mesure : ${parts}${networks ? ` (${networks})` : ''}, ${months} mois`.slice(0, 160), months, quantity: 1, unit_price: price, total: price * months,
+        posts_month: posts, stories_month: stories, reels_month: reels, networks });
     } else if (it.kind === 'devis') {
       if (!DEVIS[it.ref]) throw new HttpError(400, 'Prestation inconnue');
       items.push({ kind: 'devis', ref: it.ref, label: DEVIS[it.ref], months: null, quantity: 1, unit_price: 0, total: 0 });
@@ -126,8 +127,8 @@ pub.post('/public/carts', auth, wrap(async (req, res) => {
     'INSERT INTO carts (code, name, company, phone, email, message, prospect_id, user_id, total_once, total_monthly) VALUES (?,?,?,?,?,?,?,?,?,?)',
     [code, name, company || null, phone || null, email || null, message, p.insertId, u.id, once, monthly]);
   for (const i of items) {
-    await q('INSERT INTO cart_items (cart_id, kind, ref, label, months, quantity, unit_price, total, posts_month, stories_month, reels_month) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-      [r.insertId, i.kind, i.ref, i.label, i.months, i.quantity, i.unit_price, i.total, i.posts_month ?? null, i.stories_month ?? null, i.reels_month ?? null]);
+    await q('INSERT INTO cart_items (cart_id, kind, ref, label, months, quantity, unit_price, total, posts_month, stories_month, reels_month, networks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+      [r.insertId, i.kind, i.ref, i.label, i.months, i.quantity, i.unit_price, i.total, i.posts_month ?? null, i.stories_month ?? null, i.reels_month ?? null, i.networks ?? null]);
   }
   await q("INSERT INTO cart_events (cart_id, status, note) VALUES (?, 'recue', 'Panier envoyé depuis le site')", [r.insertId]);
   // Un commercial responsable dès l'arrivée : il devient le conseiller du client
@@ -192,8 +193,8 @@ crm.post('/carts', wrap(async (req, res) => {
     [code, p.contact_name || p.name, p.contact_name ? p.name : null, p.phone || cu?.phone || null, p.email || cu?.email || null, message,
       p.id, p.client_user_id || null, req.user.id, req.user.id, once, (offer || sur) ? (offer || sur).unit_price : 0]);
   for (const i of items) {
-    await q('INSERT INTO cart_items (cart_id, kind, ref, label, months, quantity, unit_price, total, posts_month, stories_month, reels_month) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-      [r.insertId, i.kind, i.ref, i.label, i.months, i.quantity, i.unit_price, i.total, i.posts_month ?? null, i.stories_month ?? null, i.reels_month ?? null]);
+    await q('INSERT INTO cart_items (cart_id, kind, ref, label, months, quantity, unit_price, total, posts_month, stories_month, reels_month, networks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+      [r.insertId, i.kind, i.ref, i.label, i.months, i.quantity, i.unit_price, i.total, i.posts_month ?? null, i.stories_month ?? null, i.reels_month ?? null, i.networks ?? null]);
   }
   await q("INSERT INTO cart_events (cart_id, status, note, user_id) VALUES (?, 'recue', 'Demande de devis saisie par votre conseiller', ?)", [r.insertId, req.user.id]);
   if (p.client_user_id) await notify(p.client_user_id, `Votre demande de devis ${code} est enregistrée : votre conseiller vous recontacte.`, '/espace-client/demandes');
@@ -246,7 +247,7 @@ crm.post('/carts/:id/status', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-// « Client signé » depuis le devis : formule et documents exigés, dossier créé, le devis suit ensuite le dossier
+// « Client signé » depuis le devis : formule exigée (contrat et documents à compléter après si besoin), dossier créé, le devis suit ensuite le dossier
 crm.post('/carts/:id/sign', wrap(async (req, res) => {
   const c = await one('SELECT * FROM carts WHERE id=?', [req.params.id]);
   if (!c) throw new HttpError(404, 'Panier introuvable');

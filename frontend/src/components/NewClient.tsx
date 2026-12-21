@@ -13,7 +13,7 @@ const SOURCES: [string, string][] = [['recommandation', 'Recommandation'], ['res
 const DETAIL: Record<string, string> = { recommandation: 'Recommandé par', reseau: 'Quelle société du groupe ?', autre: 'Précisez', direction: 'Qui ? (facultatif)', site: 'Précisez (facultatif)', sedentaire: 'Quel commercial ? (facultatif)' };
 const NEXT: [string, string, string][] = [
   ['devis', 'Lui faire un devis', 'La fiche est créée, puis le devis s’ouvre.'],
-  ['signe', 'Il a déjà signé', 'Formule et contrat : le dossier est créé, à encaisser.'],
+  ['signe', 'Il a déjà signé', 'Choisissez la formule : le dossier est créé, à encaisser. Contrat et documents peuvent attendre.'],
   ['fiche', 'Enregistrer la fiche', 'À recontacter plus tard.'],
 ];
 

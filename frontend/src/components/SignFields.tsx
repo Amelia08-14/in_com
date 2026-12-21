@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // « Client signé » : les mêmes champs depuis le reporting, un deal gagné ou un devis.
 // La formule est un pack du catalogue ou une formule sur mesure (posts, stories, reels, services, prix).
-// Formule et contrat (photo ou PDF) sont obligatoires. Le numéro de contrat est proposé automatiquement
+// La formule est obligatoire ; le contrat (photo ou PDF) et les documents peuvent être ajoutés plus tard dans le dossier. Le numéro de contrat est proposé automatiquement
 // (dernier numéro + 1) ; l'accès du client à son espace est créé dans la foulée avec son e-mail.
 import { useEffect } from 'react';
 import { useData } from '@/components/ui';
@@ -18,7 +18,7 @@ export type Sign = {
 };
 export const EMPTY_SIGN: Sign = { offer_id: '', service_type: 'abonnement', engagement_months: '6', documents_url: '', custom: EMPTY_CUSTOM, extras: [], contract_no: '', client_email: '', files: [] };
 export const ENGAGEMENTS = [1, 3, 6, 12];
-export const signReady = (s: Sign) => !!s.offer_id && (s.files.length > 0 || !!s.documents_url.trim()) && (s.offer_id !== 'custom' || customReady(s.custom));
+export const signReady = (s: Sign) => !!s.offer_id && (s.offer_id !== 'custom' || customReady(s.custom));
 // Corps envoyé à l'API : la formule sur mesure n'est jointe que si elle est choisie
 export const signBody = (s: Sign) => ({
   offer_id: s.offer_id, service_type: s.service_type, engagement_months: s.engagement_months, documents_url: s.documents_url,
@@ -82,7 +82,7 @@ export default function SignFields({ value, onChange, email }: { value: Sign; on
         <ServiceLines title="Services en plus de l’offre (facultatif)" lines={value.extras} setLines={(extras) => onChange({ ...value, extras })} />
       )}
       <div className="field">
-        <span>Contrat signé et documents (registre de commerce, agrément) *</span>
+        <span>Contrat signé et documents (registre de commerce, agrément) · facultatif, vous pourrez les ajouter plus tard dans le dossier</span>
         <PendingFiles value={value.files} onChange={(files) => onChange({ ...value, files })} />
       </div>
       <p className="progress-line" style={{ margin: 0 }}>Le dossier est créé avec ce numéro de contrat, le client reçoit son accès à l’espace client et le recouvrement reçoit « Encaisser ». Dès le paiement confirmé, l’équipe est attribuée et la production démarre.</p>

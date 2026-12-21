@@ -95,21 +95,30 @@ async function saveItems(dossierId, items) {
   return added;
 }
 
+// Réseaux sociaux proposés dans une formule sur mesure (liste fermée, dans cet ordre)
+const NETWORKS = ['Facebook', 'Instagram', 'TikTok', 'LinkedIn', 'YouTube', 'Snapchat', 'X (Twitter)', 'Google Business'];
+function cleanNetworks(v) {
+  const list = Array.isArray(v) ? v : String(v || '').split(',');
+  const wanted = list.map((x) => String(x).trim().toLowerCase());
+  return NETWORKS.filter((n) => wanted.includes(n.toLowerCase())).join(', ') || null;
+}
+
 async function saveCustomOffer(d, c = {}) {
   const posts = int(c.posts_month, 999), stories = int(c.stories_month, 999), reels = int(c.reels_month, 999);
   const price = int(c.price_month);
   const items = await parseItems(c.items);
   if (!posts && !stories && !reels && !items.length) throw new HttpError(400, 'Formule sur mesure vide : indiquez des quotas mensuels ou des services');
-  const features = [posts && `${posts} posts`, stories && `${stories} stories`, reels && `${reels} reels`, ...items.map((i) => `${i.quantity} × ${i.label}`)].filter(Boolean).join(' · ');
+  const networks = cleanNetworks(c.networks);
+  const features = [posts && `${posts} posts`, stories && `${stories} stories`, reels && `${reels} reels`, ...items.map((i) => `${i.quantity} × ${i.label}`), networks && `Réseaux : ${networks}`].filter(Boolean).join(' · ');
   const existing = await one('SELECT id FROM offers WHERE custom_dossier_id=?', [d.id]);
   let offerId = existing?.id;
   if (offerId) {
-    await q('UPDATE offers SET price_month=?, posts_month=?, stories_month=?, reels_month=?, features=? WHERE id=?', [price, posts, stories, reels, features, offerId]);
+    await q('UPDATE offers SET price_month=?, posts_month=?, stories_month=?, reels_month=?, networks=?, features=? WHERE id=?', [price, posts, stories, reels, networks, features, offerId]);
   } else {
     const r = await q(
-      `INSERT INTO offers (code, name, price_month, posts_month, stories_month, reels_month, features, active, sort_order, custom_dossier_id)
-       VALUES (?, 'Formule sur mesure', ?, ?, ?, ?, ?, 0, 999, ?)`,
-      [`perso-${d.id}-${Date.now().toString(36)}`.slice(0, 30), price, posts, stories, reels, features, d.id]);
+      `INSERT INTO offers (code, name, price_month, posts_month, stories_month, reels_month, networks, features, active, sort_order, custom_dossier_id)
+       VALUES (?, 'Formule sur mesure', ?, ?, ?, ?, ?, ?, 0, 999, ?)`,
+      [`perso-${d.id}-${Date.now().toString(36)}`.slice(0, 30), price, posts, stories, reels, networks, features, d.id]);
     offerId = r.insertId;
   }
   const added = await saveItems(d.id, items);
@@ -217,7 +226,8 @@ async function ensureClientAccount(prospectId, { email: given = null, reset = fa
 async function signClient(prospectId, userId, { documents_url, offer_id, service_type, custom = null, extras = null, cartId = null, engagement_months = null, file_ids = null, contract_no = null, client_email = null } = {}) {
   const docs = String(documents_url || '').trim();
   const files = [].concat(file_ids || []).map(Number).filter(Boolean);
-  if (!docs && !files.length) throw new HttpError(400, 'Documents obligatoires pour un client signé : ajoutez la photo ou le PDF du contrat (et registre de commerce, agrément)');
+  // Contrat et documents : facultatifs à la signature, on complète le dossier après (rappel au signataire et à la Direction)
+  const noDocs = !docs && !files.length;
   if (contract_no && String(contract_no).trim()) {
     // Numéro déjà pris : refusé avant tout enregistrement
     const n = parseInt(contract_no, 10);
@@ -303,6 +313,10 @@ async function signClient(prospectId, userId, { documents_url, offer_id, service
     }
   }
   await markLeadHandled(prospectId);
+  if (noDocs) {
+    await logDossier(dossierId, userId, 'signe', 'Signé sans contrat ni documents : à compléter');
+    await notify(userId, `${p.name} : ajoutez le contrat signé et les documents dans son dossier (N° ${contractNo}).`, '/dashboard/dossiers');
+  }
   // Accès à l'espace client : créé tout de suite, envoyé par e-mail (et affiché au commercial pour le transmettre)
   let access = null;
   try { access = await ensureClientAccount(prospectId, { email: client_email }); } catch (e) { access = { status: 'error', error: e.message }; }
@@ -455,6 +469,7 @@ async function adminDocsState(prospectId) {
 }
 
 module.exports = {
+  NETWORKS, cleanNetworks,
   ADMIN_DOCS, requiredDocs, adminDocsState,
   OPEN_TASKS, SERVICE_TYPES, fmt, nextContractNo, setContractNo, ensureClientAccount, changeClientEmail, saveCustomOffer, hasCustom, parseItems, saveItems, pickCommercial, newLead, markLeadHandled, cartStep, logDossier,
   remindLaunches, signClient, serviceJob, createServiceTask, reopenDossier, checkDelivery, checkDeliveryForProspect,

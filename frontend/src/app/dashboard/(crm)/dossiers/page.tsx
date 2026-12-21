@@ -12,7 +12,7 @@ import AdminDocs from '@/components/AdminDocs';
 import JournalBox, { dayStr } from '@/components/Journal';
 import { AddPrestation, SplitCard } from '@/components/Prestation';
 import SuspendBar, { SuspendClient } from '@/components/Suspension';
-import CustomOffer, { ServiceLines } from '@/components/CustomOffer';
+import CustomOffer, { ServiceLines, toNetworks } from '@/components/CustomOffer';
 import ClientFiles from '@/components/ClientFiles';
 import ClientAccess from '@/components/ClientAccess';
 
@@ -99,7 +99,7 @@ function EditDossier({ d, onDone }: { d: any; onDone: () => void }) {
   const [extras, setExtras] = useState<any[]>(isCustom ? [] : (d.items || []).map((i: any) => ({ service_id: i.service_id ? String(i.service_id) : '', label: i.label, quantity: i.quantity, unit_price: i.unit_price })));
   const [custom, setCustom] = useState<any>({
     posts_month: isCustom ? d.offer.posts_month : 0, stories_month: isCustom ? d.offer.stories_month : 0, reels_month: isCustom ? d.offer.reels_month : 0,
-    price_month: isCustom ? d.offer.price_month : 0,
+    price_month: isCustom ? d.offer.price_month : 0, networks: isCustom ? toNetworks(d.offer.networks) : [],
     items: (d.items || []).map((i: any) => ({ service_id: i.service_id ? String(i.service_id) : '', label: i.label, quantity: i.quantity, unit_price: i.unit_price })),
   });
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
@@ -559,7 +559,7 @@ function DossierModal({ id, onClose, onDone, onOpen }: { id: number; onClose: ()
         <dt>Prestation</dt><dd>{SERVICE_TYPE[d.service_type]}</dd>
         <dt>Formule</dt><dd>{d.offer ? <>
           {d.offer.name} · {fmtDA(d.offer.price_month)} / mois
-          {d.offer.custom_dossier_id && <span className="sub">{[d.offer.posts_month && `${d.offer.posts_month} posts`, d.offer.stories_month && `${d.offer.stories_month} stories`, d.offer.reels_month && `${d.offer.reels_month} reels`].filter(Boolean).join(', ') || 'Sans quota mensuel'}</span>}
+          {d.offer.custom_dossier_id && <span className="sub">{[d.offer.posts_month && `${d.offer.posts_month} posts`, d.offer.stories_month && `${d.offer.stories_month} stories`, d.offer.reels_month && `${d.offer.reels_month} reels`].filter(Boolean).join(', ') || 'Sans quota mensuel'}{d.offer.networks ? ` · ${d.offer.networks}` : ''}</span>}
           {d.items?.length > 0 && <span className="sub">{d.items.map((i: any) => `${i.quantity} × ${i.label}`).join(' · ')} · {fmtDA(d.items.reduce((sum: number, i: any) => sum + i.total, 0))} ponctuel</span>}
         </> : d.items?.length ? <>{d.items.map((i: any) => `${i.quantity} × ${i.label}`).join(' · ')}</> : <span className="badge danger">Formule à choisir</span>}</dd>
         {d.launch_date && <><dt>Lancement</dt><dd><b>{fmtDate(d.launch_date)}</b>{String(d.launch_date).slice(0, 10) >= dayStr(new Date()) && <span className="sub">Rappels envoyés 7, 3 et 1 jours avant, puis le jour même</span>}</dd></>}

@@ -31,6 +31,10 @@ router.get('/chaine', allow(), wrap(async (req, res) => {
     { key: 'encaissement', title: 'Signature et encaissement', items: [
       { label: 'Contrats signés à encaisser', n: await count("SELECT COUNT(*) n FROM dossiers WHERE status='signe'"), who: 'Recouvrement',
         todo: 'Confirmez le premier paiement : l’équipe et les tâches sont attribuées toutes seules.', link: '/dashboard/dossiers?status=signe' },
+      { label: 'Dossiers signés sans contrat ni documents', n: await count(
+        `SELECT COUNT(*) n FROM dossiers d JOIN prospects p ON p.id=d.prospect_id WHERE d.status<>'annule'
+         AND COALESCE(p.documents_url, '')='' AND NOT EXISTS (SELECT 1 FROM client_files f WHERE f.dossier_id=d.id OR f.prospect_id=d.prospect_id)`), who: 'Celui qui a signé, ou la responsable communication',
+        todo: 'Ajoutez la photo ou le PDF du contrat signé dans le dossier du client.', link: '/dashboard/dossiers' },
       { label: 'Commandes d’extras à valider ou à encaisser', n: await count("SELECT COUNT(*) n FROM orders WHERE status IN ('en_attente','validee','recouvrement')"), who: 'Commercial puis recouvrement',
         todo: 'Validez la commande, puis marquez-la encaissée : sa tâche est créée.', link: '/dashboard/ventes?onglet=commandes' },
     ] },

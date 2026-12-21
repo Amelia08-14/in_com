@@ -854,3 +854,7 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
 .tcard-pick { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 26px; height: 26px; cursor: pointer; }
 .tcard-pick input { width: 17px; height: 17px; cursor: pointer; }
 .tcard:has(.tcard-pick) > b { padding-right: 26px; display: block; }
+
+/* Formule sur mesure : 4 cases (posts, stories, reels, prix), 2 par ligne sur téléphone */
+.grid-3.custom-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 560px) { .grid-3.custom-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

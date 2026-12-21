@@ -7,7 +7,7 @@ import { useMe } from '@/lib/me';
 import { CART_STATUS } from '@/lib/labels';
 import NextStep, { type Step } from '@/components/NextStep';
 import SignFields, { EMPTY_SIGN, SignedResult, signBody, signReady, type Sign } from '@/components/SignFields';
-import { EMPTY_CUSTOM } from '@/components/CustomOffer';
+import { EMPTY_CUSTOM, toNetworks } from '@/components/CustomOffer';
 import NewQuote from '@/components/NewQuote';
 
 const FORMULA = ['offer', 'custom'];
@@ -46,7 +46,7 @@ function CartModal({ id, onClose, onDone }: { id: number; onClose: () => void; o
     const sur = c?.items.find((i: any) => i.kind === 'custom');
     if (sur) {
       setSign({ ...EMPTY_SIGN, offer_id: 'custom', engagement_months: String(sur.months || 6), custom: {
-        ...EMPTY_CUSTOM, posts_month: sur.posts_month || 0, stories_month: sur.stories_month || 0, reels_month: sur.reels_month || 0, price_month: sur.unit_price,
+        ...EMPTY_CUSTOM, posts_month: sur.posts_month || 0, stories_month: sur.stories_month || 0, reels_month: sur.reels_month || 0, price_month: sur.unit_price, networks: toNetworks(sur.networks),
         items: c.items.filter((i: any) => i.kind === 'service').map((i: any) => ({ service_id: i.ref, label: i.label, quantity: i.quantity, unit_price: i.unit_price })),
       } });
     } else {

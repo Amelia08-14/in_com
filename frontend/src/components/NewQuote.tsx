@@ -4,11 +4,11 @@
 import { useEffect, useState } from 'react';
 import { Modal, useAction, useData } from '@/components/ui';
 import { api, API_URL, fmtDA } from '@/lib/api';
-import { EMPTY_CUSTOM } from '@/components/CustomOffer';
+import { EMPTY_CUSTOM, NetworkPicker } from '@/components/CustomOffer';
 
 // Une formule par devis : un pack du catalogue (offer) ou une formule sur mesure (custom : quotas et prix choisis)
 type Line = { kind: 'offer' | 'service' | 'devis' | 'custom'; ref: string; label: string; months?: number; quantity: number; price: number;
-  posts_month?: number; stories_month?: number; reels_month?: number };
+  posts_month?: number; stories_month?: number; reels_month?: number; networks?: string[] };
 const FORMULA = ['offer', 'custom'];
 
 // Demande de devis saisie par un commercial pour un prospect ou un client de l'Univers
@@ -46,8 +46,8 @@ export default function NewQuote({ onClose, onDone, initial = null }: { onClose:
   const customOk = !lines.some((l) => (l.kind === 'custom' && (!l.price || !((l.posts_month || 0) + (l.stories_month || 0) + (l.reels_month || 0)))) || (l.ref.startsWith('libre') && !l.price));
 
   const submit = () => run(async () => {
-    const r = await api('/carts', { body: { prospect_id: picked.id, message, items: lines.map(({ kind, ref, label, months, quantity, price, posts_month, stories_month, reels_month }) => (
-      kind === 'custom' ? { kind, ref, months, quantity, unit_price: price, posts_month, stories_month, reels_month }
+    const r = await api('/carts', { body: { prospect_id: picked.id, message, items: lines.map(({ kind, ref, label, months, quantity, price, posts_month, stories_month, reels_month, networks }) => (
+      kind === 'custom' ? { kind, ref, months, quantity, unit_price: price, posts_month, stories_month, reels_month, networks }
         : ref.startsWith('libre') ? { kind, ref: 'libre', label, quantity, unit_price: price } : { kind, ref, months, quantity })) } });
     setCode(r.code);
   }, 'Demande de devis enregistrée', onDone);
@@ -126,6 +126,7 @@ export default function NewQuote({ onClose, onDone, initial = null }: { onClose:
                         <label><span>Durée</span><select className="select" value={l.months} onChange={(e) => setLine(i, { months: Number(e.target.value) })}><option value={1}>1 mois</option><option value={3}>3 mois</option><option value={6}>6 mois</option><option value={12}>12 mois</option></select></label>
                       </div>
                     )}
+                    {l.kind === 'custom' && <NetworkPicker value={l.networks || []} onChange={(networks) => setLine(i, { networks })} />}
                     {l.kind === 'service' && <span className="qty-price">
                       <input className="input" style={{ height: 32, width: 72 }} type="number" min={1} aria-label="Nombre" value={l.quantity} onChange={(e) => setLine(i, { quantity: Math.max(1, Number(e.target.value) || 1) })} />
                       {l.ref.startsWith('libre') && <><span>×</span><input className="input" style={{ height: 32, width: 110 }} type="number" min={0} aria-label="Prix unitaire" value={l.price} onChange={(e) => setLine(i, { price: Math.max(0, Number(e.target.value) || 0) })} /><span>DA</span></>}

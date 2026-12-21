@@ -42,7 +42,7 @@ const RULES: Record<string, string> = {
   mauvais_numero: 'Noté sur la fiche : corrigez le numéro si vous le trouvez.',
   ferme: 'Noté sur la fiche : vérifiez l’adresse avant de repasser.',
   a_eviter: 'La fiche passe en À éviter.',
-  signe: 'Client signé : formule, engagement et documents obligatoires. Le dossier est créé et part au recouvrement pour encaisser.',
+  signe: 'Client signé : formule et engagement obligatoires, contrat et documents à ajouter maintenant ou plus tard. Le dossier est créé et part au recouvrement pour encaisser.',
 };
 
 function ReportForm({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
