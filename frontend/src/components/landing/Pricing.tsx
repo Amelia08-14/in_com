@@ -80,7 +80,7 @@ export default function Pricing() {
             {p.pitch && <p className="pitch">{p.pitch}</p>}
             {p.objective && <p className="offer-goal">Objectif : {p.objective.replace(/^./, (c) => c.toLowerCase())}</p>}
             <p className="price"><Rolling value={p.price} /><span>DA / mois HT</span></p>
-            <p className="per">Soit <b><Rolling value={p.price * months} /> DA</b> sur {months} mois, environ {fmt(Math.round(p.price / 30))} DA par jour</p>
+            <p className="per">Environ <b>{fmt(Math.round(p.price / 30))} DA</b> par jour</p>
             <ul>{p.items.map((it) => <li key={it}>{it}</li>)}</ul>
             {p.gift && <p className="gift"><span aria-hidden="true">✦</span> {p.gift}</p>}
             <AddButton
