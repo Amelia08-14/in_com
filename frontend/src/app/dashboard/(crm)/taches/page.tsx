@@ -7,6 +7,10 @@ import { api, qs, fmtDate } from '@/lib/api';
 import { useMe } from '@/lib/me';
 import { TASK_STATUS } from '@/lib/labels';
 
+// Nom des types de tâches, au pluriel pour les boutons de filtre
+const TYPE_LABEL: Record<string, string> = { conception: 'Conceptions', story: 'Stories', reel: 'Reels', photo: 'Photos', video: 'Vidéos', dev: 'Développement' };
+const TYPE_ONE: Record<string, string> = { conception: 'Conception', story: 'Story', reel: 'Reel', photo: 'Photo', video: 'Vidéo', dev: 'Développement' };
+
 const PROD = ['graphiste', 'photographe', 'developpeur', 'community_manager', 'media_buyer'];
 
 function NewTask({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
@@ -35,10 +39,30 @@ function NewTask({ onClose, onDone }: { onClose: () => void; onDone: () => void 
 
 function MyTasks() {
   const [part, setPart] = useState('creation');
-  const { data: rows, reload } = useData<any[]>('/tasks');
+  // Filtres : la période change ce que le serveur renvoie, le reste filtre la liste reçue
+  const [f, setF] = useState({ scope: '', q: '', client: '', type: '', status: '', due: '' });
+  const setFilter = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const { data: rows, reload } = useData<any[]>(`/tasks${f.scope ? '?scope=all' : ''}`, [f.scope]);
   const { data: stats, reload: reloadStats } = useData<any>('/tasks/stats/me');
   const [open, setOpen] = useState<number | null>(null);
-  const list = (rows || []).filter((t) => t.part === part);
+  const today = new Date().toISOString().slice(0, 10);
+  const dueOf = (t: any) => String(t.due_date || '').slice(0, 10);
+  const matches = (t: any) => {
+    if (f.q && !`${t.theme || ''} ${t.brief || ''} ${t.client_name || ''}`.toLowerCase().includes(f.q.toLowerCase())) return false;
+    if (f.client && t.client_name !== f.client) return false;
+    if (f.type && t.type !== f.type) return false;
+    if (f.status && t.status !== f.status) return false;
+    if (f.due === 'retard' && !t.late) return false;
+    if (f.due === 'jour' && dueOf(t) !== today) return false;
+    if (f.due === 'avenir' && !(dueOf(t) > today)) return false;
+    if (f.due === 'haute' && t.priority !== 1) return false;
+    return true;
+  };
+  const filtered = (rows || []).filter(matches);
+  const list = filtered.filter((t) => t.part === part);
+  const clientsList = Array.from(new Set((rows || []).map((t) => t.client_name))).sort();
+  const typesList = Array.from(new Set((rows || []).map((t) => t.type))).sort();
+  const active = Object.entries(f).some(([k, v]) => k !== 'scope' && v);
   const byClient = list.reduce((acc: Record<string, number>, t) => { acc[t.client_name] = (acc[t.client_name] || 0) + 1; return acc; }, {});
 
   return (
@@ -52,15 +76,39 @@ function MyTasks() {
           </div>
           <Progress value={stats.today.progress} />
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14 }}>
-            {Object.entries(byClient).map(([c, n]) => <span key={c} className="badge neutral">{c} : {n} {part === 'creation' ? 'conception(s)' : 'modif.'}</span>)}
+            {Object.entries(byClient).map(([c, n]) => (
+              <button key={c} type="button" className={`badge ${f.client === c ? 'accent' : 'neutral'} badge-btn`} title="Filtrer sur ce client"
+                onClick={() => setF({ ...f, client: f.client === c ? '' : c })}>{c} : {n} {part === 'creation' ? 'conception(s)' : 'modif.'}</button>
+            ))}
           </div>
         </div>
       )}
+      <div className="filters">
+        <input className="input" type="search" placeholder="Rechercher une tâche…" value={f.q} onChange={setFilter('q')} aria-label="Rechercher une tâche" />
+        <select className="select" value={f.scope} onChange={setFilter('scope')} aria-label="Période">
+          <option value="">Aujourd’hui et en retard</option><option value="all">Toutes mes tâches (à venir, terminées)</option>
+        </select>
+        <select className="select" value={f.client} onChange={setFilter('client')} aria-label="Client"><option value="">Tous les clients</option>{clientsList.map((c) => <option key={c} value={c}>{c}</option>)}</select>
+        <select className="select" value={f.status} onChange={setFilter('status')} aria-label="Statut"><option value="">Tous les statuts</option>{Object.entries(TASK_STATUS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select>
+        <select className="select" value={f.due} onChange={setFilter('due')} aria-label="Échéance">
+          <option value="">Toutes les échéances</option><option value="retard">En retard</option><option value="jour">Pour aujourd’hui</option><option value="avenir">À venir</option><option value="haute">Priorité haute</option>
+        </select>
+        {active && <button className="btn btn-ghost btn-sm" onClick={() => setF({ scope: f.scope, q: '', client: '', type: '', status: '', due: '' })}>Effacer les filtres</button>}
+      </div>
+      {typesList.length > 1 && (
+        <div className="type-chips" role="group" aria-label="Type de tâche">
+          {['', ...typesList].map((t) => {
+            const n = (rows || []).filter((x) => x.part === part && (!t || x.type === t)).length;
+            return <button key={t || 'all'} type="button" className={f.type === t ? 'on' : ''} aria-pressed={f.type === t} onClick={() => setF({ ...f, type: t })}>
+              {t ? (TYPE_LABEL[t] || t) : 'Tout'} <span>{n}</span></button>;
+          })}
+        </div>
+      )}
       <Tabs value={part} onChange={setPart} items={[
-        ['creation', 'Création / conception', (rows || []).filter((t) => t.part === 'creation').length],
-        ['modification', 'Modification', (rows || []).filter((t) => t.part === 'modification').length],
+        ['creation', 'Création / conception', filtered.filter((t) => t.part === 'creation').length],
+        ['modification', 'Modification', filtered.filter((t) => t.part === 'modification').length],
       ]} />
-      {list.length === 0 ? <Empty>Rien à faire ici. Bravo !</Empty> : (
+      {list.length === 0 ? <Empty>{active ? 'Aucune tâche ne correspond à ces filtres.' : 'Rien à faire ici. Bravo !'}</Empty> : (
         <div className="table-wrap">
           <table className="t">
             <thead><tr><th>Tâche</th><th>Client</th><th>Type</th><th>Priorité</th><th>Deadline</th><th>Statut</th></tr></thead>
@@ -69,7 +117,7 @@ function MyTasks() {
                 <tr key={t.id} className="click" onClick={() => setOpen(t.id)}>
                   <td><b>{t.theme}</b>{t.last_note && part === 'modification' && <span className="sub">« {t.last_note} »</span>}</td>
                   <td>{t.client_name}</td>
-                  <td>{t.type}</td>
+                  <td>{TYPE_ONE[t.type] || t.type}</td>
                   <td>{t.priority === 1 ? <span className="badge accent">Haute</span> : 'Normale'}</td>
                   <td>{fmtDate(t.due_date)} {t.late ? <span className="badge danger">En retard</span> : null}</td>
                   <td><Badge map={TASK_STATUS} value={t.status} /></td>
