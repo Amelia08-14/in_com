@@ -335,19 +335,50 @@ router.post('/:id/tech-review', allow('responsable_technique'), wrap(async (req,
   res.json({ ok: true });
 }));
 
+// Validation pour le client par l'équipe (client qui ne valide pas, accord donné par téléphone…) : la façon dont
+// le client a donné son accord est notée dans l'historique. La responsable communication (et la direction) peut aussi
+// valider directement un contenu encore en validation technique : les deux étapes sont alors enregistrées.
+const FOR_CLIENT = ['charge_clientele', 'responsable_communication', 'community_manager'];
+const DIRECT = ['responsable_communication', 'admin'];
+const HOW = { telephone: 'accord par téléphone', whatsapp: 'accord sur WhatsApp', email: 'accord par e-mail', reunion: 'accord en réunion', sans_reponse: 'sans réponse du client' };
+async function approve(t, user, { how = null, note = '' } = {}) {
+  const forClient = user.role !== 'client';
+  if (t.status === 'validation_technique') {
+    if (!DIRECT.includes(user.role)) throw new HttpError(403, 'Ce contenu doit d’abord passer la validation technique');
+    if (t.assigned_to === user.id) throw new HttpError(403, 'On ne valide jamais sa propre conception');
+    await log(t.id, user.id, 'validation_technique', 'validation_client', 'Validé directement par la responsable communication');
+  } else if (t.status !== 'validation_client') throw new HttpError(400, 'Ce contenu n’attend pas de validation');
+  if (forClient && !HOW[how]) throw new HttpError(400, 'Indiquez comment le client a donné son accord');
+  const text = forClient ? [`Validé pour le client (${HOW[how]})`, String(note || '').trim()].filter(Boolean).join(' · ') : note;
+  await q("UPDATE tasks SET status='validee' WHERE id=?", [t.id]);
+  await log(t.id, user.id, 'validation_client', 'validee', text || null);
+  await notify(t.assigned_to, `${forClient ? 'Validé pour le client' : 'Bravo, validé par le client'} ! (${t.theme || t.client_name}). Rien d'autre à faire sur cette tâche.`, '/dashboard/taches');
+  const cms = await q("SELECT user_id FROM client_assignments WHERE prospect_id=? AND role='community_manager'", [t.prospect_id]);
+  if (t.type !== 'dev') await notify(cms.map((c) => c.user_id).filter((id) => id !== user.id), `À publier : ${t.theme || t.client_name}, validé ${forClient ? 'pour' : 'par'} le client. Publiez-le puis marquez-le publié.`, '/dashboard/validation');
+  await checkDeliveryForProspect(t.prospect_id);
+}
+
+// Plusieurs contenus d'un coup, pour un client qui ne valide pas
+router.post('/validate-for-client', allow(...FOR_CLIENT), wrap(async (req, res) => {
+  const ids = [...new Set([].concat(req.body?.ids || []).map(Number).filter(Boolean))].slice(0, 100);
+  if (!ids.length) throw new HttpError(400, 'Choisissez au moins un contenu');
+  if (!HOW[req.body?.how]) throw new HttpError(400, 'Indiquez comment le client a donné son accord');
+  const done = []; const skipped = [];
+  for (const id of ids) {
+    try { const t = await getActiveTask(id); await approve(t, req.user, { how: req.body.how, note: req.body.note }); done.push(id); }
+    catch (e) { skipped.push({ id, error: e.message }); }
+  }
+  res.json({ ok: true, done: done.length, skipped });
+}));
+
 // Client, ou pour lui : responsable communication, community manager, chargé de clientèle
-router.post('/:id/client-review', allow('charge_clientele', 'responsable_communication', 'community_manager', 'client'), wrap(async (req, res) => {
+router.post('/:id/client-review', allow(...FOR_CLIENT, 'client'), wrap(async (req, res) => {
   const t = await getActiveTask(req.params.id);
-  if (t.status !== 'validation_client') throw new HttpError(400, 'Pas en validation client');
   if (req.user.role === 'client' && t.client_user_id !== req.user.id) throw new HttpError(403, 'Accès refusé');
   if (req.body.decision === 'valider') {
-    await q("UPDATE tasks SET status='validee' WHERE id=?", [t.id]);
-    await log(t.id, req.user.id, 'validation_client', 'validee', req.body.note);
-    await notify(t.assigned_to, `Bravo, validé par le client ! (${t.theme || t.client_name}). Rien d'autre à faire sur cette tâche.`, '/dashboard/taches');
-    const cms = await q("SELECT user_id FROM client_assignments WHERE prospect_id=? AND role='community_manager'", [t.prospect_id]);
-    if (t.type !== 'dev') await notify(cms.map((c) => c.user_id), `À publier : ${t.theme || t.client_name}, validé par le client. Publiez-le puis marquez-le publié.`, '/dashboard/validation');
-    await checkDeliveryForProspect(t.prospect_id);
+    await approve(t, req.user, { how: req.body.how, note: req.body.note });
   } else {
+    if (t.status !== 'validation_client') throw new HttpError(400, 'Pas en validation client');
     await sendToModification(t, req.user.id, req.body.note, { client: 'client', community_manager: 'cm', responsable_communication: 'com' }[req.user.role] || 'cc');
   }
   res.json({ ok: true });

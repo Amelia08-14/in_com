@@ -8,6 +8,7 @@ import { TASK_STATUS } from '@/lib/labels';
 import NextStep, { type Step } from '@/components/NextStep';
 import ClientFiles from '@/components/ClientFiles';
 import JournalBox, { MoveModal } from '@/components/Journal';
+import { HOW } from '@/components/ApproveForClient';
 
 const ACTION_LABEL: Record<string, string> = {
   generation: 'Tâche générée par le CRM', ouverture: 'Ouverte', creation: 'Conception ajoutée', modification: 'Modification terminée',
@@ -48,6 +49,7 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
   const isResp = me.role === 'responsable_technique';
   const [file, setFile] = useState('');
   const [note, setNote] = useState('');
+  const [how, setHow] = useState('');
   const [to, setTo] = useState('');
   // Correction du lien d'une version (mauvais lien Drive, Canva…)
   const [fix, setFix] = useState<{ version: number; url: string } | null>(null);
@@ -138,13 +140,33 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
         </div>
       )}
 
-      {live && ['charge_clientele', 'responsable_communication', 'community_manager', 'client'].includes(me.role) && t.status === 'validation_client' && (
+      {live && me.role === 'client' && t.status === 'validation_client' && (
         <div className="card">
-          <h2>Validation {me.role === 'client' ? 'de votre contenu' : 'client'}</h2>
+          <h2>Validation de votre contenu</h2>
           <label className="field"><span>Note (obligatoire pour une modification)</span><textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} /></label>
           <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
             <button className="btn btn-ok" onClick={() => act('client-review', { decision: 'valider', note }, 'Conception validée')}>Valider</button>
             <button className="btn btn-danger" disabled={!note} onClick={() => act('client-review', { decision: 'modifier', note }, 'Modification demandée')}>Demander une modification</button>
+          </div>
+        </div>
+      )}
+
+      {/* L'équipe valide pour le client (accord donné par téléphone, client qui ne répond pas…) ; la responsable
+          communication peut aussi valider directement un contenu encore en validation technique */}
+      {live && ((['charge_clientele', 'responsable_communication', 'community_manager', 'admin'].includes(me.role) && t.status === 'validation_client')
+        || (['responsable_communication', 'admin'].includes(me.role) && t.status === 'validation_technique' && !mine)) && (
+        <div className="card">
+          <h2>{t.status === 'validation_technique' ? 'Valider directement pour le client' : 'Validation pour le client'}</h2>
+          {t.status === 'validation_technique' && <p className="progress-line" style={{ margin: 0 }}>Ce contenu n’est pas encore passé par la validation technique : en le validant ici, les deux étapes sont validées d’un coup.</p>}
+          <div className="field"><span>Comment le client a-t-il donné son accord ?</span>
+            <div className="reason-list" role="radiogroup" aria-label="Accord du client">
+              {HOW.map(([k, l]) => <button type="button" key={k} role="radio" aria-checked={how === k} className={`chip-btn ${how === k ? 'on' : ''}`} onClick={() => setHow(k)}>{l}</button>)}
+            </div>
+          </div>
+          <label className="field"><span>Note (obligatoire pour une modification, facultative pour une validation)</span><textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} /></label>
+          <div style={{ display: 'flex', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
+            <button className="btn btn-ok" disabled={!how} onClick={() => act('client-review', { decision: 'valider', how, note }, 'Validé pour le client')}>Valider pour le client</button>
+            {t.status === 'validation_client' && <button className="btn btn-danger" disabled={!note} onClick={() => act('client-review', { decision: 'modifier', note }, 'Modification demandée')}>Demander une modification</button>}
           </div>
         </div>
       )}

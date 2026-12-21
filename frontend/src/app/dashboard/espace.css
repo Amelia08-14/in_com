@@ -841,3 +841,10 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
 .badges-line { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 @media (max-width: 1000px) { .mail-editor { grid-template-columns: 1fr; } .mail-editor-right { position: static; } .mail-frame { height: 70vh; } }
 @media (max-width: 520px) { .mail-two { grid-template-columns: 1fr; } .mail-icon-line { grid-template-columns: 36px minmax(0, 1fr); } .mail-icon-line .input { grid-column: 1 / -1; } }
+/* Validation : valider pour le client, plusieurs contenus d'un coup */
+.approve-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; margin-bottom: 14px; border-radius: 12px; background: var(--info-soft); font-size: 14px; }
+.approve-bar .btn { margin-left: auto; }
+.tcard { position: relative; }
+.tcard-pick { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 26px; height: 26px; cursor: pointer; }
+.tcard-pick input { width: 17px; height: 17px; cursor: pointer; }
+.tcard:has(.tcard-pick) > b { padding-right: 26px; display: block; }

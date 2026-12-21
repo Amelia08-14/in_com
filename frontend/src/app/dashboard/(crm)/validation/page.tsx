@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Badge, PageHead, useData, useToast, Empty } from '@/components/ui';
 import TaskModal from '@/components/TaskModal';
+import ApproveForClient from '@/components/ApproveForClient';
 import { api, fmtDate } from '@/lib/api';
 import { useMe } from '@/lib/me';
 import { TASK_STATUS } from '@/lib/labels';
@@ -36,9 +37,11 @@ function moveFor(from: string, to: string, role: string, mine: boolean): Move | 
     if (to === 'modification_demandee') return { path: 'tech-review', body: (note) => ({ decision: 'refuser', note }), ok: 'Renvoyée au créateur', note: true };
   }
   if (from === 'validation_client' && REVIEWERS.includes(role)) {
-    if (to === 'validee') return { path: 'client-review', body: () => ({ decision: 'valider' }), ok: 'Conception validée' };
+    // L'équipe qui valide pour le client indique comment il a donné son accord (fenêtre dédiée)
+    if (to === 'validee') return role === 'client' ? { path: 'client-review', body: () => ({ decision: 'valider' }), ok: 'Conception validée' } : { path: 'approve', body: () => ({}), ok: '' };
     if (to === 'modification_demandee') return { path: 'client-review', body: (note) => ({ decision: 'modifier', note }), ok: 'Modification demandée', note: true };
   }
+  if (from === 'validation_technique' && to === 'validee' && ['responsable_communication', 'admin'].includes(role) && !mine) return { path: 'approve', body: () => ({}), ok: '' };
   if (from === 'validee' && to === 'publiee' && ['community_manager', 'admin'].includes(role)) return { path: 'publish', body: () => ({}), ok: 'Publiée' };
   return null;
 }
@@ -52,6 +55,12 @@ export default function Validation() {
   const [open, setOpen] = useState<number | null>(null);
   const [drag, setDrag] = useState<any>(null);
   const [over, setOver] = useState('');
+  // Sélection de plusieurs contenus à valider pour le client (client qui ne valide pas)
+  const forClient = ['charge_clientele', 'responsable_communication', 'community_manager', 'admin'].includes(me.role);
+  const selectable = (t: any) => forClient && (t.status === 'validation_client' || (['responsable_communication', 'admin'].includes(me.role) && t.status === 'validation_technique' && t.assigned_to !== me.id));
+  const [picked, setPicked] = useState<number[]>([]);
+  const [approve, setApprove] = useState<number[] | null>(null);
+  const togglePick = (id: number) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   const toast = useToast();
   const base = COLUMNS[me.role] || COLUMNS.admin;
   // Les colonnes d'arrivée possibles sont affichées même vides, pour pouvoir y déposer une carte
@@ -63,6 +72,7 @@ export default function Validation() {
     setDrag(null); setOver('');
     const m = t && moveFor(t.status, to, me.role, t.assigned_to === me.id);
     if (!m) return;
+    if (m.path === 'approve') { setApprove([t.id]); return; }
     let note = '';
     if (m.note) {
       note = (window.prompt('Note pour le créateur : ce qu’il faut modifier') || '').trim();
@@ -75,6 +85,13 @@ export default function Validation() {
   return (
     <>
       <PageHead title={title} sub={`${SUB[me.role] || 'Circuit : responsable technique → client → publication.'} Glissez une carte vers la colonne suivante quand c’est bon, ou cliquez-la pour l’ouvrir.`} />
+      {forClient && (rows || []).some(selectable) && (
+        <div className="approve-bar">
+          <span>{picked.length ? <><b>{picked.length}</b> contenu{picked.length > 1 ? 's' : ''} sélectionné{picked.length > 1 ? 's' : ''}</> : 'Un client ne valide pas ? Cochez ses contenus, puis validez-les pour lui.'}</span>
+          {picked.length > 0 && <button type="button" className="link-btn" onClick={() => setPicked([])}>Tout décocher</button>}
+          <button type="button" className="btn btn-ok btn-sm" disabled={!picked.length} onClick={() => setApprove(picked)}>Valider pour le client{picked.length ? ` (${picked.length})` : ''}</button>
+        </div>
+      )}
       {rows && rows.length === 0 ? <Empty>Aucun contenu en circuit de validation.</Empty> : (
         <div className="board">
           {cols.map((c) => {
@@ -90,6 +107,7 @@ export default function Validation() {
                     draggable={['validation_technique', 'validation_client', 'validee'].some((from) => from === t.status)}
                     onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; setDrag(t); }}
                     onDragEnd={() => { setDrag(null); setOver(''); }}>
+                    {selectable(t) && <label className="tcard-pick" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={picked.includes(t.id)} onChange={() => togglePick(t.id)} aria-label={`Sélectionner ${t.theme}`} /></label>}
                     <b>{t.theme}</b>
                     <div className="meta"><span>{t.client_name}</span><span>{t.version ? `V${t.version}` : ''}</span></div>
                     <div className="meta"><span>{t.assigned_name}</span><span>{fmtDate(t.updated_at)}</span></div>
@@ -102,6 +120,7 @@ export default function Validation() {
         </div>
       )}
       {open && <TaskModal id={open} onClose={() => setOpen(null)} onDone={reload} />}
+      {approve && <ApproveForClient ids={approve} onClose={() => setApprove(null)} onDone={() => { setPicked([]); reload(); }} />}
     </>
   );
 }
