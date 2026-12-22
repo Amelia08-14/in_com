@@ -610,9 +610,26 @@ function DossierModal({ id, onClose, onDone, onOpen }: { id: number; onClose: ()
   );
 }
 
+// Recherche d'un client : sans accents ni majuscules, par nom, contact, n° de contrat, téléphone ou formule
+const plain = (v: any) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const digits = (v: any) => String(v ?? '').replace(/\D/g, '').replace(/^(00)?213/, '0');
+function findDossier(d: any, search: string) {
+  const words = plain(search).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const no = plain(search).trim().match(/^(?:n\s*°?|#)?\s*(\d+)$/);
+  if (no && Number(no[1]) === Number(d.contract_no)) return true;
+  const tel = /^[\d\s.+()-]+$/.test(search.trim()) ? digits(search) : '';
+  if (tel.length >= 4 && digits(d.client_phone).includes(tel)) return true;
+  const text = plain([d.client_name, d.client_contact, d.offer, d.items_label, SERVICE_TYPE[d.service_type]].join(' '));
+  return words.every((w) => text.includes(w));
+}
+
 export default function Dossiers() {
   const me = useMe();
-  const { data: rows, reload } = useData<any[]>('/dossiers');
+  const { data: all, reload } = useData<any[]>('/dossiers');
+  const [search, setSearch] = useState('');
+  // Les onglets et leurs compteurs suivent la recherche
+  const rows = (all || []).filter((d) => findDossier(d, search));
   const [tab, setTab] = useState('tous');
   const [open, setOpen] = useState<number | null>(null);
   const [newClient, setNewClient] = useState(false);
@@ -634,11 +651,17 @@ export default function Dossiers() {
           : 'Signé → paiement confirmé (équipe et tâches attribuées toutes seules) → En production (validation conception par conception) → Livré dès que le mois ou le projet est produit.'}
       />
       {me.role !== 'client' && (
+        <div className="filters">
+          <input className="input dossier-search" type="search" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Rechercher un client" placeholder="Rechercher : client, n° de contrat, téléphone…" />
+          {search.trim() && <span className="sub" role="status">{rows.length} dossier{rows.length > 1 ? 's' : ''} trouvé{rows.length > 1 ? 's' : ''}</span>}
+        </div>
+      )}
+      {me.role !== 'client' && (
         <Tabs value={tab} onChange={setTab} items={[
           ['tous', 'Tous'], ['signe', 'À encaisser', n('signe')], ['retard', 'Paiement en retard', late], ['suspendu', 'Suspendus', (rows || []).filter(suspended).length], ['lancement', 'Lancement à venir', (rows || []).filter(upcoming).length], ['creation_en_cours', 'En production', n('creation_en_cours')], ['livre', 'Livrés', n('livre')], ['annule', 'Annulés', n('annule')],
         ]} />
       )}
-      {list.length === 0 ? <Empty>Aucun dossier.</Empty> : (
+      {list.length === 0 ? <Empty>{!search.trim() ? 'Aucun dossier.' : rows.length ? <>Aucun dossier pour « {search.trim()} » dans cet onglet. <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTab('tous')}>Voir dans tous les dossiers ({rows.length})</button></> : <>Aucun dossier pour « {search.trim()} ».</>}</Empty> : (
         <div className="table-wrap">
           <table className="t">
             <thead><tr><th>N°</th><th>Dossier</th><th>Statut</th><th>Formule</th><th>Paiement</th><th>Signé par</th><th>Interlocuteur</th><th>Mis à jour</th></tr></thead>

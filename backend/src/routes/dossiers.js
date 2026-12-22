@@ -53,7 +53,7 @@ router.get('/', wrap(async (req, res) => {
   }
   if (req.query.status && req.query.status !== 'retard') { where.push('d.status=?'); params.push(req.query.status); }
   const rows = await q(
-    `SELECT d.*, p.name AS client_name, p.phone AS client_phone, p.client_user_id, p.suspended_at, p.suspend_reason, o.name AS offer, s.name AS signed_by_name, c.name AS cc_name, ${MONEY},
+    `SELECT d.*, p.name AS client_name, p.contact_name AS client_contact, p.phone AS client_phone, p.client_user_id, p.suspended_at, p.suspend_reason, o.name AS offer, s.name AS signed_by_name, c.name AS cc_name, ${MONEY},
        (SELECT GROUP_CONCAT(IF(i.quantity>1, CONCAT(i.quantity, ' × ', i.label), i.label) ORDER BY i.id SEPARATOR ', ') FROM dossier_items i WHERE i.dossier_id=d.id) AS items_label,
        ${BILLING_COLS.replace('d.id, d.contract_no, ', '')}
      FROM dossiers d JOIN prospects p ON p.id=d.prospect_id LEFT JOIN offers o ON o.id=d.offer_id
