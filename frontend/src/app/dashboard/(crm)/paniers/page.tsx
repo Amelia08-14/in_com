@@ -8,6 +8,7 @@ import { CART_STATUS } from '@/lib/labels';
 import NextStep, { type Step } from '@/components/NextStep';
 import SignFields, { EMPTY_SIGN, SignedResult, signBody, signReady, type Sign } from '@/components/SignFields';
 import { EMPTY_CUSTOM, toNetworks } from '@/components/CustomOffer';
+import QuoteSend from '@/components/QuoteSend';
 import NewQuote from '@/components/NewQuote';
 
 const FORMULA = ['offer', 'custom'];
@@ -22,7 +23,7 @@ function cartStep(c: any): Step {
   const who = c.company || c.name;
   switch (c.status) {
     case 'recue': return { title: 'Appeler le client', you: `Appelez ${who}${c.phone ? ` au ${c.phone}` : ''} sous 24 h, puis passez à « Client contacté ».`, then: 'le client voit l’étape sur sa page de suivi.' };
-    case 'contactee': return { title: 'Envoyer le devis', you: 'Envoyez le devis au client, puis passez à « Devis envoyé ». S’il accepte tout de suite, cliquez « Client signé ».', then: 'le client est prévenu que son devis est prêt.' };
+    case 'contactee': return { title: 'Envoyer le devis', you: 'Envoyez le devis au client par e-mail ou WhatsApp : il passe à « Devis envoyé ». S’il accepte tout de suite, cliquez « Client signé ».', then: 'le client est prévenu que son devis est prêt.' };
     case 'devis_envoye': return { title: 'Obtenir la signature', you: 'Relancez le client. Quand il accepte, cliquez « Client signé » avec la formule et les documents.', then: 'le dossier est créé et le recouvrement reçoit « Encaisser ».' };
     case 'confirmee': return { tone: 'wait', title: 'Paiement attendu', you: 'Le recouvrement encaisse et confirme le paiement dans le dossier. Rien à faire sur ce devis.', then: 'l’équipe est attribuée, la production démarre et ce devis passe « En production » tout seul.' };
     case 'en_production': return { tone: 'wait', title: 'En production', you: 'L’équipe produit ; le client valide chaque contenu.', then: 'quand tout est produit, le devis passe « Livrée » et vous êtes prévenu.' };
@@ -36,6 +37,8 @@ function CartModal({ id, onClose, onDone }: { id: number; onClose: () => void; o
   const { data: c, reload } = useData<any>(`/carts/${id}`);
   const { data: offers } = useData<any[]>('/offers');
   const [note, setNote] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [version, setVersion] = useState(0);
   const [signing, setSigning] = useState(false);
   const [sign, setSign] = useState<Sign>(EMPTY_SIGN);
   const [signed, setSigned] = useState<any>(null);
@@ -47,8 +50,12 @@ function CartModal({ id, onClose, onDone }: { id: number; onClose: () => void; o
     if (sur) {
       setSign({ ...EMPTY_SIGN, offer_id: 'custom', engagement_months: String(sur.months || 6), custom: {
         ...EMPTY_CUSTOM, posts_month: sur.posts_month || 0, stories_month: sur.stories_month || 0, reels_month: sur.reels_month || 0, price_month: sur.unit_price, networks: toNetworks(sur.networks),
-        items: c.items.filter((i: any) => i.kind === 'service').map((i: any) => ({ service_id: i.ref, label: i.label, quantity: i.quantity, unit_price: i.unit_price })),
+        items: c.items.filter((i: any) => i.kind === 'service').map((i: any) => ({ service_id: i.ref === 'libre' ? '' : i.ref, label: i.label, quantity: i.quantity, unit_price: i.unit_price })),
       } });
+    } else if (!c?.items.some((i: any) => i.kind === 'offer') && c?.items.some((i: any) => i.kind === 'service')) {
+      // Devis sans abonnement (logo, vidéo…) : ses services et leurs prix deviennent la commande signée
+      setSign({ ...EMPTY_SIGN, offer_id: 'custom', service_type: 'graphisme', custom: {
+        ...EMPTY_CUSTOM, items: c.items.filter((i: any) => i.kind === 'service').map((i: any) => ({ service_id: i.ref === 'libre' ? '' : i.ref, label: i.label, quantity: i.quantity, unit_price: i.unit_price })) } });
     } else {
       const pack = c?.items.find((i: any) => i.kind === 'offer');
       const o = offers?.find((x) => x.code === pack?.ref);
@@ -56,6 +63,7 @@ function CartModal({ id, onClose, onDone }: { id: number; onClose: () => void; o
     }
     setSigning(true);
   };
+  if (editing && c) return <NewQuote edit={c} onClose={() => setEditing(false)} onDone={() => { reload(); setVersion(version + 1); onDone(); }} />;
   return (
     <Modal wide title={c ? `Panier ${c.code}` : 'Panier'} onClose={onClose}>
       {c && (
@@ -88,6 +96,7 @@ function CartModal({ id, onClose, onDone }: { id: number; onClose: () => void; o
               </tbody>
             </table>
           </div>
+          {c.status !== 'annulee' && !signing && <QuoteSend id={id} version={version} onSent={() => { reload(); onDone(); }} onEdit={() => setEditing(true)} />}
           <div>
             <h4 style={{ margin: '0 0 8px' }}>Historique, visible par le client sur sa page de suivi</h4>
             <ol style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 6 }}>

@@ -859,3 +859,13 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
 /* Formule sur mesure : 4 cases (posts, stories, reels, prix), 2 par ligne sur téléphone */
 .grid-3.custom-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 560px) { .grid-3.custom-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Envoyer un devis : PDF, e-mail, WhatsApp */
+.quote-send { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; }
+.quote-send h3 { margin: 0; font-size: 16px; }
+.quote-send-head, .quote-send-head > div { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.quote-send-head > div { justify-content: flex-start; }
+.quote-send-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px; }
+.quote-send-ways > div { display: grid; gap: 8px; align-content: start; }
+.quote-send-ways .btn { justify-content: center; }
+.quote-label { height: 34px; min-width: 190px; font-weight: 600; }

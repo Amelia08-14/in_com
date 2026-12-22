@@ -6,7 +6,8 @@ import { Modal, useAction, useData } from '@/components/ui';
 import { api, API_URL, fmtDA } from '@/lib/api';
 import { useMe } from '@/lib/me';
 import { BY_SALES } from '@/lib/labels';
-import { EMPTY_CUSTOM, NetworkPicker } from '@/components/CustomOffer';
+import QuoteSend from '@/components/QuoteSend';
+import { NetworkPicker, toNetworks } from '@/components/CustomOffer';
 
 // Une formule par devis : un pack du catalogue (offer) ou une formule sur mesure (custom : quotas et prix choisis)
 type Line = { kind: 'offer' | 'service' | 'devis' | 'custom'; ref: string; label: string; months?: number; quantity: number; price: number;
@@ -14,14 +15,18 @@ type Line = { kind: 'offer' | 'service' | 'devis' | 'custom'; ref: string; label
 const FORMULA = ['offer', 'custom'];
 
 // Demande de devis saisie par un commercial pour un prospect ou un client de l'Univers
-export default function NewQuote({ onClose, onDone, initial = null }: { onClose: () => void; onDone: () => void; initial?: any }) {
+// edit : un devis déjà enregistré, dont on corrige les lignes et les prix (tant qu'il n'est pas signé)
+export default function NewQuote({ onClose, onDone, initial = null, edit = null }: { onClose: () => void; onDone: () => void; initial?: any; edit?: any }) {
   const run = useAction();
   const me = useMe();
-  const [name, setName] = useState(initial?.name || '');
+  const [name, setName] = useState(edit ? edit.company || edit.name : initial?.name || '');
   const [matches, setMatches] = useState<any[]>([]);
-  const [picked, setPicked] = useState<any>(initial);
-  const [lines, setLines] = useState<Line[]>([]);
-  const [message, setMessage] = useState('');
+  const [picked, setPicked] = useState<any>(edit ? { id: edit.prospect_id, name: edit.company || edit.name, phone: edit.phone } : initial);
+  const [lines, setLines] = useState<Line[]>(() => (edit?.items || []).map((i: any) => ({
+    kind: i.kind, ref: i.ref === 'libre' ? `libre-${i.id}` : i.ref, label: i.kind === 'custom' ? 'Formule sur mesure' : i.kind === 'offer' ? i.label.replace(/, \d+ mois$/, '') : i.label, months: i.months || undefined, quantity: i.quantity, price: i.unit_price,
+    posts_month: i.posts_month || 0, stories_month: i.stories_month || 0, reels_month: i.reels_month || 0, networks: toNetworks(i.networks),
+  })));
+  const [message, setMessage] = useState(edit?.message || '');
   // Service écrit à la main (hors catalogue)
   const [free, setFree] = useState({ label: '', quantity: 1, price: 0 });
   const addFree = () => {
@@ -29,7 +34,7 @@ export default function NewQuote({ onClose, onDone, initial = null }: { onClose:
     setLines((prev) => [...prev, { kind: 'service', ref: `libre-${Date.now()}`, label: free.label.trim(), quantity: Math.max(1, free.quantity), price: free.price }]);
     setFree({ label: '', quantity: 1, price: 0 });
   };
-  const [code, setCode] = useState('');
+  const [saved, setSaved] = useState<{ id: number; code: string } | null>(null);
   const { data: offers } = useData<any[]>('/offers');
   const { data: services } = useData<any[]>('/services');
   const [devis, setDevis] = useState<any[]>([]);
@@ -44,31 +49,32 @@ export default function NewQuote({ onClose, onDone, initial = null }: { onClose:
     return base.some((x) => x.kind === l.kind && x.ref === l.ref) ? base : [...base, l];
   });
   const setLine = (i: number, patch: Partial<Line>) => setLines(lines.map((l, k) => (k === i ? { ...l, ...patch } : l)));
-  const total = lines.filter((l) => l.kind === 'service').reduce((sum, l) => sum + l.price * l.quantity, 0);
+  const total = lines.filter((l) => l.kind === 'service' || l.kind === 'devis').reduce((sum, l) => sum + l.price * l.quantity, 0);
   const offer = lines.find((l) => FORMULA.includes(l.kind));
-  const customOk = !lines.some((l) => (l.kind === 'custom' && (!l.price || !((l.posts_month || 0) + (l.stories_month || 0) + (l.reels_month || 0)))) || (l.ref.startsWith('libre') && !l.price));
+  const customOk = !lines.some((l) => (l.kind === 'custom' && (!l.price || !((l.posts_month || 0) + (l.stories_month || 0) + (l.reels_month || 0)))) || (l.ref.startsWith('libre') && (!l.price || l.label.trim().length < 2)) || (l.kind === 'devis' && l.label.trim().length < 2));
 
   const submit = () => run(async () => {
-    const r = await api('/carts', { body: { prospect_id: picked.id, message, items: lines.map(({ kind, ref, label, months, quantity, price, posts_month, stories_month, reels_month, networks }) => (
+    const r = await api(edit ? `/carts/${edit.id}/items` : '/carts', { method: edit ? 'PUT' : 'POST', body: { prospect_id: picked.id, message, items: lines.map(({ kind, ref, label, months, quantity, price, posts_month, stories_month, reels_month, networks }) => (
       kind === 'custom' ? { kind, ref, months, quantity, unit_price: price, posts_month, stories_month, reels_month, networks }
-        : ref.startsWith('libre') ? { kind, ref: 'libre', label, quantity, unit_price: price } : { kind, ref, months, quantity })) } });
-    setCode(r.code);
-  }, 'Demande de devis enregistrée', onDone);
+        : ref.startsWith('libre') ? { kind, ref: 'libre', label, quantity, unit_price: price } : kind === 'devis' ? { kind, ref, label, quantity, unit_price: price } : { kind, ref, months, quantity })) } });
+    if (edit) onClose(); else setSaved(r);
+  }, edit ? 'Devis modifié' : 'Demande de devis enregistrée', onDone);
 
   return (
-    <Modal wide title="Nouvelle demande de devis" onClose={onClose}
-      footer={code ? <button className="btn btn-dark" onClick={onClose}>Fermer</button> : <>
+    <Modal wide title={edit ? `Modifier le devis ${edit.code}` : 'Nouvelle demande de devis'} onClose={onClose}
+      footer={saved ? <button className="btn btn-dark" onClick={onClose}>Fermer</button> : <>
         <button className="btn btn-ghost" onClick={onClose}>Annuler</button>
-        <button className="btn btn-primary" disabled={!picked || !lines.length || !customOk} onClick={submit}>Enregistrer la demande</button>
+        <button className="btn btn-primary" disabled={!picked || !lines.length || !customOk} onClick={submit}>{edit ? 'Enregistrer les modifications' : 'Enregistrer la demande'}</button>
       </>}>
-      {code ? (
+      {saved ? <>
         <div className="effects">
-          <div>✓ Demande enregistrée avec le code <b>{code}</b>.</div>
-          <div>Le client suit l’avancement sur <a className="link" href={`/suivi/${code}`} target="_blank" rel="noreferrer">in-com-dz.com/suivi/{code}</a>. Vous en êtes le conseiller.</div>
+          <div>✓ Demande enregistrée avec le code <b>{saved.code}</b>.</div>
+          <div>Le client suit l’avancement sur <a className="link" href={`/suivi/${saved.code}`} target="_blank" rel="noreferrer">in-com-dz.com/suivi/{saved.code}</a>. Vous en êtes le conseiller.</div>
         </div>
-      ) : <>
+        <QuoteSend id={saved.id} onSent={onDone} />
+      </> : <>
         <label className="field"><span>Prospect ou client (fiche de l’Univers)</span>
-          <input className="input" value={name} autoFocus placeholder="Commencez à taper le nom…" onChange={(e) => { setName(e.target.value); setPicked(null); }} />
+          <input className="input" value={name} autoFocus={!initial && !edit} disabled={!!edit} placeholder="Commencez à taper le nom…" onChange={(e) => { setName(e.target.value); setPicked(null); }} />
         </label>
         {!picked && matches.length > 0 && (
           <div className="table-wrap"><table className="t"><tbody>
@@ -121,7 +127,9 @@ export default function NewQuote({ onClose, onDone, initial = null }: { onClose:
             <tbody>
               {lines.map((l, i) => (
                 <tr key={`${l.kind}-${l.ref}`}>
-                  <td><b>{l.label}</b>{l.ref.startsWith('libre') && <span className="sub">Écrit à la main</span>}</td>
+                  <td>{l.kind === 'devis' || l.ref.startsWith('libre')
+                    ? <input className="input quote-label" aria-label="Nom de la prestation" value={l.label} maxLength={160} onChange={(e) => setLine(i, { label: e.target.value })} />
+                    : <b>{l.label}</b>}</td>
                   <td>
                     {l.kind === 'offer' && <select className="select" style={{ height: 32 }} value={l.months} onChange={(e) => setLine(i, { months: Number(e.target.value) })}><option value={3}>3 mois</option><option value={6}>6 mois</option></select>}
                     {l.kind === 'custom' && (
@@ -134,13 +142,12 @@ export default function NewQuote({ onClose, onDone, initial = null }: { onClose:
                       </div>
                     )}
                     {l.kind === 'custom' && <NetworkPicker value={l.networks || []} onChange={(networks) => setLine(i, { networks })} />}
-                    {l.kind === 'service' && <span className="qty-price">
+                    {(l.kind === 'service' || l.kind === 'devis') && <span className="qty-price">
                       <input className="input" style={{ height: 32, width: 72 }} type="number" min={1} aria-label="Nombre" value={l.quantity} onChange={(e) => setLine(i, { quantity: Math.max(1, Number(e.target.value) || 1) })} />
-                      {l.ref.startsWith('libre') && <><span>×</span><input className="input" style={{ height: 32, width: 110 }} type="number" min={0} aria-label="Prix unitaire" value={l.price} onChange={(e) => setLine(i, { price: Math.max(0, Number(e.target.value) || 0) })} /><span>DA</span></>}
+                      {(l.kind === 'devis' || l.ref.startsWith('libre')) && <><span>×</span><input className="input" style={{ height: 32, width: 110 }} type="number" min={0} aria-label="Prix unitaire" placeholder="Prix" value={l.price || ''} onChange={(e) => setLine(i, { price: Math.max(0, Number(e.target.value) || 0) })} /><span>DA</span></>}
                     </span>}
-                    {l.kind === 'devis' && <span className="sub">Sur devis</span>}
                   </td>
-                  <td>{l.kind === 'devis' ? '—' : FORMULA.includes(l.kind) ? `${fmtDA(l.price)} / mois` : fmtDA(l.price * l.quantity)}</td>
+                  <td>{l.kind === 'devis' && !l.price ? 'Prix à indiquer' : FORMULA.includes(l.kind) ? `${fmtDA(l.price)} / mois` : fmtDA(l.price * l.quantity)}</td>
                   <td><button className="btn btn-ghost btn-xs" onClick={() => setLines(lines.filter((_, k) => k !== i))}>Retirer</button></td>
                 </tr>
               ))}
@@ -149,6 +156,7 @@ export default function NewQuote({ onClose, onDone, initial = null }: { onClose:
         )}
         {lines.some((l) => l.kind === 'custom') && !customOk && <p className="form-err" style={{ margin: 0 }}>Formule sur mesure : indiquez au moins un nombre de posts, stories ou reels, et le prix mensuel.</p>}
         {(offer || total > 0) && <p style={{ margin: 0, fontSize: 14 }}>{offer && <>Abonnement : <b>{fmtDA(offer.price)} / mois</b> sur {offer.months} mois. </>}{total > 0 && <>Services : <b>{fmtDA(total)}</b>.</>} Les prix sont recalculés à l’enregistrement.</p>}
+        {lines.some((l) => l.kind === 'devis' && !l.price) && <p style={{ margin: 0, fontSize: 13.5, color: 'var(--muted)' }}>Indiquez le prix de chaque prestation pour pouvoir envoyer le devis. Vous pouvez aussi l’enregistrer maintenant et le chiffrer plus tard.</p>}
         <label className="field"><span>Précisions (visibles par l’équipe)</span><textarea className="textarea" value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Besoin du client, délais, budget…" /></label>
       </>}
     </Modal>

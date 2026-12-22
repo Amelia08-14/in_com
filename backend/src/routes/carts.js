@@ -5,6 +5,9 @@ const crypto = require('crypto');
 const { q, one } = require('../db');
 const { auth, allow } = require('../auth');
 const { notify, wrap, HttpError } = require('../util');
+const { quotePdf } = require('../quotePdf');
+const { isEmailConfigured, sendRawEmail } = require('../mailer');
+const { renderEmail, emailButton, emailPanel, escapeHtml, site } = require('../emailing/layout');
 const { newLead, markLeadHandled, signClient, cleanNetworks } = require('../flow');
 
 // Prestations sur devis (pas de prix public)
@@ -67,6 +70,13 @@ async function priceItems(raw, { allowCustom = false } = {}) {
         posts_month: posts, stories_month: stories, reels_month: reels, networks });
     } else if (it.kind === 'devis') {
       if (!DEVIS[it.ref]) throw new HttpError(400, 'Prestation inconnue');
+      // Chiffrée par l'équipe : elle devient un service au prix saisi, compté dans le total et repris à la signature
+      const price = allowCustom ? Math.min(100000000, Math.max(0, parseInt(it.unit_price, 10) || 0)) : 0;
+      if (price) {
+        const label = String(it.label || '').trim().replace(/\s+/g, ' ').slice(0, 160) || DEVIS[it.ref];
+        items.push({ kind: 'service', ref: 'libre', label, months: null, quantity: qty, unit_price: price, total: price * qty });
+        continue;
+      }
       items.push({ kind: 'devis', ref: it.ref, label: DEVIS[it.ref], months: null, quantity: 1, unit_price: 0, total: 0 });
     } else throw new HttpError(400, 'Article invalide');
   }
@@ -74,18 +84,43 @@ async function priceItems(raw, { allowCustom = false } = {}) {
   return items;
 }
 
+async function insertItems(cartId, items) {
+  for (const i of items) {
+    await q('INSERT INTO cart_items (cart_id, kind, ref, label, months, quantity, unit_price, total, posts_month, stories_month, reels_month, networks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+      [cartId, i.kind, i.ref, i.label, i.months, i.quantity, i.unit_price, i.total, i.posts_month ?? null, i.stories_month ?? null, i.reels_month ?? null, i.networks ?? null]);
+  }
+}
+
 async function cartDetail(where, params) {
   const c = await one(
     `SELECT c.*, u.name AS assigned_name, u.phone AS assigned_phone,
        cu.account_type AS client_type, cu.activity AS client_activity, cu.city AS client_city, cu.address AS client_address,
-       cu.website AS client_website, cu.social_url AS client_social, cu.nif AS client_nif, cu.rc AS client_rc
-     FROM carts c LEFT JOIN users u ON u.id=c.assigned_to LEFT JOIN users cu ON cu.id=c.user_id WHERE ${where}`, params);
+       cu.website AS client_website, cu.social_url AS client_social, cu.nif AS client_nif, cu.rc AS client_rc,
+       pr.address AS prospect_address, pr.source
+     FROM carts c LEFT JOIN prospects pr ON pr.id=c.prospect_id LEFT JOIN users u ON u.id=c.assigned_to LEFT JOIN users cu ON cu.id=c.user_id WHERE ${where}`, params);
   if (!c) return null;
   c.items = await q('SELECT * FROM cart_items WHERE cart_id=? ORDER BY id', [c.id]);
   c.events = await q(
     `SELECT e.status, e.note, e.created_at, u.name AS user_name FROM cart_events e
      LEFT JOIN users u ON u.id=e.user_id WHERE e.cart_id=? ORDER BY e.created_at, e.id`, [c.id]);
   return c;
+}
+
+// Devis prêt à être envoyé : toutes les lignes ont un prix
+const priced = (c) => c.items.length > 0 && !c.items.some((i) => i.kind === 'devis');
+// Le client n'ouvre le PDF qu'une fois le devis envoyé
+const SENT = ['devis_envoye', 'confirmee', 'en_production', 'livree'];
+const pdfLink = (code) => `${site()}/api/public/carts/${code}/devis.pdf`;
+async function sendPdf(res, c) {
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="Devis-${c.code}.pdf"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(await makePdf(c));
+}
+async function makePdf(c) {
+  const codes = c.items.filter((i) => i.kind === 'offer').map((i) => i.ref);
+  const offers = codes.length ? await q('SELECT code, items FROM offers WHERE code IN (?)', [codes]) : [];
+  return quotePdf(c, Object.fromEntries(offers.map((o) => [o.code, String(o.items || '').split('\n').map((x) => x.trim()).filter(Boolean)])));
 }
 
 // ───────── Public ─────────
@@ -126,10 +161,7 @@ pub.post('/public/carts', auth, wrap(async (req, res) => {
   const r = await q(
     'INSERT INTO carts (code, name, company, phone, email, message, prospect_id, user_id, total_once, total_monthly) VALUES (?,?,?,?,?,?,?,?,?,?)',
     [code, name, company || null, phone || null, email || null, message, p.insertId, u.id, once, monthly]);
-  for (const i of items) {
-    await q('INSERT INTO cart_items (cart_id, kind, ref, label, months, quantity, unit_price, total, posts_month, stories_month, reels_month, networks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-      [r.insertId, i.kind, i.ref, i.label, i.months, i.quantity, i.unit_price, i.total, i.posts_month ?? null, i.stories_month ?? null, i.reels_month ?? null, i.networks ?? null]);
-  }
+  await insertItems(r.insertId, items);
   await q("INSERT INTO cart_events (cart_id, status, note) VALUES (?, 'recue', 'Panier envoyé depuis le site')", [r.insertId]);
   // Un commercial responsable dès l'arrivée : il devient le conseiller du client
   const who = await newLead({
@@ -153,13 +185,19 @@ pub.get('/public/carts/:code', wrap(async (req, res) => {
   const c = await cartDetail('c.code=?', [String(req.params.code).toUpperCase()]);
   if (!c) throw new HttpError(404, 'Aucune commande ne correspond à ce code');
   res.json({
-    code: c.code, status: c.status, created_at: c.created_at, updated_at: c.updated_at,
+    code: c.code, status: c.status, pdf: SENT.includes(c.status) && priced(c), created_at: c.created_at, updated_at: c.updated_at,
     first_name: String(c.name).split(' ')[0], company: c.company,
     total_once: c.total_once, total_monthly: c.total_monthly,
     conseiller: c.assigned_name ? String(c.assigned_name).split(' ')[0] : null,
     items: c.items.map(({ kind, label, months, quantity, unit_price, total }) => ({ kind, label, months, quantity, unit_price, total })),
     events: c.events.map(({ status, note, created_at }) => ({ status, note, created_at })),
   });
+}));
+
+pub.get('/public/carts/:code/devis.pdf', wrap(async (req, res) => {
+  const c = await cartDetail('c.code=?', [String(req.params.code).toUpperCase()]);
+  if (!c || !SENT.includes(c.status) || !priced(c)) throw new HttpError(404, 'Ce devis n’est pas disponible');
+  await sendPdf(res, c);
 }));
 
 // ───────── CRM ─────────
@@ -192,10 +230,7 @@ crm.post('/carts', wrap(async (req, res) => {
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
     [code, p.contact_name || p.name, p.contact_name ? p.name : null, p.phone || cu?.phone || null, p.email || cu?.email || null, message,
       p.id, p.client_user_id || null, req.user.id, req.user.id, once, (offer || sur) ? (offer || sur).unit_price : 0]);
-  for (const i of items) {
-    await q('INSERT INTO cart_items (cart_id, kind, ref, label, months, quantity, unit_price, total, posts_month, stories_month, reels_month, networks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-      [r.insertId, i.kind, i.ref, i.label, i.months, i.quantity, i.unit_price, i.total, i.posts_month ?? null, i.stories_month ?? null, i.reels_month ?? null, i.networks ?? null]);
-  }
+  await insertItems(r.insertId, items);
   await q("INSERT INTO cart_events (cart_id, status, note, user_id) VALUES (?, 'recue', 'Demande de devis saisie par votre conseiller', ?)", [r.insertId, req.user.id]);
   if (p.client_user_id) await notify(p.client_user_id, `Votre demande de devis ${code} est enregistrée : votre conseiller vous recontacte.`, '/espace-client/demandes');
   await markLeadHandled(p.id);
@@ -221,7 +256,65 @@ crm.get('/carts', wrap(async (req, res) => {
 crm.get('/carts/:id', wrap(async (req, res) => {
   const c = await cartDetail('c.id=?', [req.params.id]);
   if (!c) throw new HttpError(404, 'Panier introuvable');
-  res.json(c);
+  res.json({ ...c, priced: priced(c), pdf_link: pdfLink(c.code), email_ready: isEmailConfigured() });
+}));
+
+// Devis pas encore signé : l'équipe corrige les lignes et chiffre les prestations « sur devis »
+const OPEN_CART = ['recue', 'contactee', 'devis_envoye'];
+crm.put('/carts/:id/items', wrap(async (req, res) => {
+  const c = await one('SELECT * FROM carts WHERE id=?', [req.params.id]);
+  if (!c) throw new HttpError(404, 'Panier introuvable');
+  if (!OPEN_CART.includes(c.status)) throw new HttpError(400, 'Ce devis est signé ou clôturé : il ne se modifie plus');
+  const items = await priceItems(req.body?.items, { allowCustom: true });
+  const formula = items.find((i) => ['offer', 'custom'].includes(i.kind));
+  const once = items.filter((i) => i.kind === 'service').reduce((s, i) => s + i.total, 0);
+  await q('DELETE FROM cart_items WHERE cart_id=?', [c.id]);
+  await insertItems(c.id, items);
+  await q('UPDATE carts SET total_once=?, total_monthly=?, message=?, assigned_to=COALESCE(assigned_to, ?) WHERE id=?',
+    [once, formula ? formula.unit_price : 0, req.body.message !== undefined ? String(req.body.message || '').slice(0, 2000) || null : c.message, req.user.id, c.id]);
+  res.json({ ok: true, code: c.code, id: c.id });
+}));
+
+crm.get('/carts/:id/devis.pdf', wrap(async (req, res) => {
+  const c = await cartDetail('c.id=?', [req.params.id]);
+  if (!c) throw new HttpError(404, 'Panier introuvable');
+  await sendPdf(res, c);
+}));
+
+// Envoi au client, sans compte nécessaire : e-mail avec le PDF joint, ou lien partagé sur WhatsApp
+crm.post('/carts/:id/send', wrap(async (req, res) => {
+  const c = await cartDetail('c.id=?', [req.params.id]);
+  if (!c) throw new HttpError(404, 'Panier introuvable');
+  if (!OPEN_CART.includes(c.status)) throw new HttpError(400, 'Ce devis est déjà signé ou clôturé');
+  if (!priced(c)) throw new HttpError(400, 'Indiquez le prix des prestations « sur devis » avant d’envoyer le devis');
+  const { channel } = req.body || {};
+  if (!['email', 'whatsapp'].includes(channel)) throw new HttpError(400, 'Moyen d’envoi inconnu');
+  if (channel === 'email') {
+    const to = String(req.body.email || '').trim();
+    if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(to)) throw new HttpError(400, 'E-mail du client invalide');
+    if (!isEmailConfigured()) throw new HttpError(400, 'La messagerie du serveur n’est pas configurée : envoyez le devis par WhatsApp, ou téléchargez le PDF');
+    const word = String(req.body.message || '').trim().slice(0, 2000);
+    const subject = `Votre devis IN COMMUNICATION · ${c.code}`;
+    const intro = word || 'Voici votre devis, en pièce jointe. Nous restons à votre disposition pour toute question.';
+    const html = renderEmail({ subject, html: `<p>Bonjour ${escapeHtml(c.name)},</p><p>${escapeHtml(intro).replace(/\n/g, '<br>')}</p>`
+      + emailPanel(c.items.map((i) => escapeHtml(i.label)).join('<br>')) + emailButton('Voir mon devis', `${site()}/suivi/${c.code}`)
+      + (c.assigned_name ? `<p>Votre conseiller : <strong>${escapeHtml(c.assigned_name)}</strong>${c.assigned_phone ? ` · ${escapeHtml(c.assigned_phone)}` : ''}</p>` : '') });
+    const me = await one('SELECT email FROM users WHERE id=?', [req.user.id]);
+    try {
+      await sendRawEmail({ to, subject, html, text: `Bonjour ${c.name},\n\n${intro}\n\n${site()}/suivi/${c.code}`, replyTo: me?.email || undefined,
+        attachments: [{ filename: `Devis-${c.code}.pdf`, content: await makePdf(c), contentType: 'application/pdf' }] });
+    } catch (e) {
+      console.error('Devis non envoyé :', e.message);
+      throw new HttpError(502, 'L’e-mail n’est pas parti : vérifiez l’adresse, ou envoyez le devis par WhatsApp');
+    }
+    if (to !== c.email) await q('UPDATE carts SET email=? WHERE id=?', [to, c.id]);
+  }
+  await q("UPDATE carts SET status='devis_envoye', assigned_to=COALESCE(assigned_to, ?) WHERE id=?", [req.user.id, c.id]);
+  await q("INSERT INTO cart_events (cart_id, status, note, user_id) VALUES (?, 'devis_envoye', ?, ?)", [c.id, channel === 'email' ? 'Devis envoyé par e-mail' : 'Devis envoyé par WhatsApp', req.user.id]);
+  await markLeadHandled(c.prospect_id);
+  if (c.prospect_id) await q("UPDATE prospects SET label='qualifie' WHERE id=? AND label='prospect'", [c.prospect_id]);
+  if (c.user_id) await notify(c.user_id, `Votre devis est prêt : votre conseiller vous l’a envoyé (${c.code}).`, '/espace-client/demandes');
+  res.json({ ok: true });
 }));
 
 // Étapes posées à la main avant la signature. « Confirmée », « En production » et « Livrée »
