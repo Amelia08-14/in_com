@@ -1,6 +1,7 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import ClientFiles from '@/components/ClientFiles';
+import NewQuote from '@/components/NewQuote';
 import { useState } from 'react';
 import { Badge, Modal, useAction, useData } from '@/components/ui';
 import { api, fmtDate } from '@/lib/api';
@@ -9,6 +10,8 @@ import { DEAL_STATUS, PROSPECT_LABEL, REASON_LABEL, ROLE_LABELS, SOURCE_LABEL } 
 
 const COMMERCIAL = ['admin', 'responsable_commercial', 'commercial_sedentaire', 'commercial_terrain'];
 const MANAGERS = ['admin', 'responsable_commercial'];
+// Modifient la fiche et font un devis : l'équipe commerciale et la responsable communication
+const EDITORS = [...COMMERCIAL, 'responsable_communication'];
 
 // Modification d'une fiche : les commerciaux corrigent les coordonnées, la direction et le responsable
 // commercial changent aussi le label, la formule, la source et les documents.
@@ -16,9 +19,10 @@ function EditProspect({ p, onCancel, onSaved }: { p: any; onCancel: () => void; 
   const me = useMe();
   const run = useAction();
   const manager = MANAGERS.includes(me.role);
+  const origin = manager || me.role === 'responsable_communication';
   const { data: sectors } = useData<any[]>('/sectors');
   const { data: offers } = useData<any[]>(manager ? '/offers' : null);
-  const keys = ['name', 'contact_name', 'specialty', 'phone', 'email', 'address', 'maps_url', 'sector_id', 'priority', ...(manager ? ['label', 'offer_id', 'source', 'documents_url'] : [])];
+  const keys = ['name', 'contact_name', 'specialty', 'phone', 'email', 'address', 'maps_url', 'sector_id', 'priority', ...(origin ? ['source', 'source_detail'] : []), ...(manager ? ['label', 'offer_id', 'documents_url'] : [])];
   const [f, setF] = useState<any>(Object.fromEntries(keys.map((k) => [k, p[k] ?? ''])));
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   const input = (k: string, label: string, type = 'text') => <label className="field"><span>{label}</span><input className="input" type={type} value={f[k] ?? ''} onChange={set(k)} /></label>;
@@ -47,10 +51,12 @@ function EditProspect({ p, onCancel, onSaved }: { p: any; onCancel: () => void; 
             <select className="select" value={f.offer_id ?? ''} onChange={set('offer_id')}><option value="">—</option>{offers?.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
               {p.offer_id && !offers?.some((o) => o.id === p.offer_id) && <option value={p.offer_id}>{p.offer || 'Formule sur mesure'}</option>}</select>
           </label>
+        </>}
+        {origin && <>
           <label className="field"><span>Source</span>
             <select className="select" value={f.source} onChange={set('source')}>{Object.entries(SOURCE_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
           </label>
-          
+          {input('source_detail', 'Apporté par / précision')}
         </>}
       </div>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
@@ -66,11 +72,13 @@ export default function ProspectDrawer({ id, onClose, onChanged }: { id: number;
   const run = useAction();
   const { data: p, reload } = useData<any>(`/prospects/${id}`);
   const [editing, setEditing] = useState(false);
-  const canEdit = COMMERCIAL.includes(me.role);
+  const [quoting, setQuoting] = useState(false);
+  const canEdit = EDITORS.includes(me.role);
   const remove = () => {
     if (!confirm(`Supprimer définitivement la fiche ${p.name} ? Son historique, ses deals et ses dossiers seront aussi supprimés.`)) return;
     run(() => api(`/prospects/${p.id}`, { method: 'DELETE' }), 'Fiche supprimée', () => { onChanged?.(); onClose(); });
   };
+  if (quoting && p) return <NewQuote initial={p} onClose={() => setQuoting(false)} onDone={() => { reload(); onChanged?.(); }} />;
   return (
     <Modal title={p?.name || 'Fiche'} onClose={onClose} wide>
       {!p ? <p>Chargement…</p> : editing ? (
@@ -78,7 +86,8 @@ export default function ProspectDrawer({ id, onClose, onChanged }: { id: number;
       ) : (
         <>
           {canEdit && (
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <button className="btn btn-primary btn-sm" onClick={() => setQuoting(true)}>Faire un devis</button>
               <button className="btn btn-dark btn-sm" onClick={() => setEditing(true)}>Modifier la fiche</button>
               {MANAGERS.includes(me.role) && <button className="btn btn-ghost btn-sm danger-text" onClick={remove}>Supprimer</button>}
             </div>

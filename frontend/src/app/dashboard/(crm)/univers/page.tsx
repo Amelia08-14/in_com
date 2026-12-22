@@ -49,6 +49,7 @@ export default function Univers() {
         </select>
         <select className="select" value={f.source} onChange={set('source')}>
           <option value="">Toutes les sources</option>
+          <option value="hors_commerciaux">Hors commerciaux (site, recommandation…)</option>
           {Object.entries(SOURCE_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
         <span style={{ color: 'var(--muted)', fontSize: 13 }}>{rows?.length ?? 0} fiches</span>

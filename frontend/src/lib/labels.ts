@@ -33,6 +33,9 @@ export const SOURCE_LABEL: Record<string, string> = {
   direction: 'Direction', autre: 'Autre', ads: 'Sponsoring / Ads', cold_mailing: 'Cold mailing',
 };
 
+// Provenances qui viennent de l'équipe commerciale (même liste que le serveur)
+export const BY_SALES = ['sedentaire', 'terrain', 'cold_mailing'];
+
 export const REASON_LABEL: Record<string, string> = {
   prospect: 'Premier contact (prospect)',
   interesse: 'Intéressé, à recontacter',

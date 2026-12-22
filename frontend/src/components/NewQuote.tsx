@@ -4,6 +4,8 @@
 import { useEffect, useState } from 'react';
 import { Modal, useAction, useData } from '@/components/ui';
 import { api, API_URL, fmtDA } from '@/lib/api';
+import { useMe } from '@/lib/me';
+import { BY_SALES } from '@/lib/labels';
 import { EMPTY_CUSTOM, NetworkPicker } from '@/components/CustomOffer';
 
 // Une formule par devis : un pack du catalogue (offer) ou une formule sur mesure (custom : quotas et prix choisis)
@@ -14,6 +16,7 @@ const FORMULA = ['offer', 'custom'];
 // Demande de devis saisie par un commercial pour un prospect ou un client de l'Univers
 export default function NewQuote({ onClose, onDone, initial = null }: { onClose: () => void; onDone: () => void; initial?: any }) {
   const run = useAction();
+  const me = useMe();
   const [name, setName] = useState(initial?.name || '');
   const [matches, setMatches] = useState<any[]>([]);
   const [picked, setPicked] = useState<any>(initial);
@@ -78,6 +81,10 @@ export default function NewQuote({ onClose, onDone, initial = null }: { onClose:
         )}
         {!picked && name.length >= 2 && matches.length === 0 && <p style={{ margin: 0, fontSize: 13.5, color: 'var(--muted)' }}>Aucune fiche à ce nom : créez-la d’abord avec « + Nouveau client » (Dossiers clients), ou en déclarant un appel ou une visite dans Reporting.</p>}
         {picked && <div className="notice" style={{ background: 'var(--info-soft)', color: 'var(--navy)' }}>Demande pour <b>{picked.name}</b>{picked.phone ? ` · ${picked.phone}` : ''}</div>}
+        {/* Client apporté par un commercial : on le signale, sans bloquer */}
+        {picked && me.role === 'responsable_communication' && BY_SALES.includes(picked.source) && (
+          <div className="notice" role="note">Ce client est arrivé par l’équipe commerciale{picked.commercial_name ? <> (<b>{picked.commercial_name}</b>)</> : ''}. Vérifiez qu’un devis n’est pas déjà en cours avec lui.</div>
+        )}
 
         <div className="grid-3">
           <label className="field"><span>Formule : offre ou sur mesure</span>

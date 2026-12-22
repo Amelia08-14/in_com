@@ -46,7 +46,12 @@ const PROSPECT_STATS = `
   (SELECT COUNT(*) FROM reports r WHERE r.prospect_id=p.id AND r.reason LIKE 'relance%') AS relances,
   (SELECT COUNT(*) FROM deals d WHERE d.prospect_id=p.id) AS deals_count,
   (SELECT MAX(r.created_at) FROM reports r WHERE r.prospect_id=p.id) AS last_contact,
-  (SELECT MAX(d.contract_no) FROM dossiers d WHERE d.prospect_id=p.id) AS contract_no`;
+  (SELECT MAX(d.contract_no) FROM dossiers d WHERE d.prospect_id=p.id) AS contract_no,
+  (SELECT u.name FROM reports r JOIN users u ON u.id=r.user_id WHERE r.prospect_id=p.id
+     AND u.role IN ('commercial_sedentaire','commercial_terrain','responsable_commercial') ORDER BY r.id DESC LIMIT 1) AS commercial_name`;
+
+// Provenances qui viennent de l'équipe commerciale (les autres : site, recommandation, réseau, direction…)
+const BY_SALES = ['sedentaire', 'terrain', 'cold_mailing'];
 
 // ───────── Univers ─────────
 router.get('/prospects', allow(...COMMERCIAL, 'responsable_communication', 'charge_clientele', 'responsable_technique'), wrap(async (req, res) => {
@@ -60,7 +65,8 @@ router.get('/prospects', allow(...COMMERCIAL, 'responsable_communication', 'char
   }
   if (label) { where.push('p.label=?'); params.push(label); }
   if (sector_id) { where.push('p.sector_id=?'); params.push(sector_id); }
-  if (source) { where.push('p.source=?'); params.push(source); }
+  if (source === 'hors_commerciaux') { where.push('p.source NOT IN (?)'); params.push(BY_SALES); }
+  else if (source) { where.push('p.source=?'); params.push(source); }
   if (search) { where.push('(p.name LIKE ? OR p.phone LIKE ? OR p.specialty LIKE ?)'); params.push(`%${search}%`, `%${search}%`, `%${search}%`); }
   const rows = await q(
     `SELECT p.*, s.name AS sector, o.name AS offer, ${PROSPECT_STATS}
@@ -74,7 +80,7 @@ router.get('/prospects/lookup', allow(...COMMERCIAL, 'responsable_communication'
   const name = (req.query.name || '').trim();
   if (name.length < 2) return res.json([]);
   const rows = await q(
-    `SELECT p.id, p.name, p.phone, p.email, p.label, s.name AS sector, p.sector_id, ${PROSPECT_STATS}
+    `SELECT p.id, p.name, p.phone, p.email, p.label, p.source, s.name AS sector, p.sector_id, ${PROSPECT_STATS}
      FROM prospects p LEFT JOIN sectors s ON s.id=p.sector_id WHERE p.name LIKE ? ORDER BY p.name LIMIT 8`, [`%${name}%`]);
   res.json(rows);
 }));
@@ -101,7 +107,7 @@ const SOURCES = ['cold_mailing', 'ads', 'sedentaire', 'terrain', 'site', 'recomm
 router.patch('/prospects/:id', allow(...COMMERCIAL, 'responsable_communication'), wrap(async (req, res) => {
   await scopeProspect(req.user, req.params.id);
   const com = req.user.role === 'responsable_communication';
-  const editable = com ? ['name', 'contact_name', 'specialty', 'phone', 'email', 'maps_url', 'address', 'source', 'source_detail']
+  const editable = com ? ['name', 'contact_name', 'specialty', 'phone', 'email', 'maps_url', 'address', 'sector_id', 'priority', 'source', 'source_detail']
     : ['name', 'contact_name', 'specialty', 'phone', 'email', 'maps_url', 'address', 'sector_id', 'priority', 'drive_url'];
   if (isManager(req.user)) editable.push('label', 'offer_id', 'documents_url', 'source', 'source_detail');
   if (req.body.source !== undefined && !SOURCES.includes(req.body.source)) throw new HttpError(400, 'Provenance inconnue');
