@@ -60,7 +60,7 @@ function quotePdf(c, details = {}) {
     head();
     for (const i of c.items) {
       const monthly = MONTHLY.includes(i.kind);
-      const more = i.kind === 'offer' ? (details[i.ref] || []).map((x) => `• ${x}`).join('\n') : '';
+      const more = i.kind === 'offer' ? (details[i.ref] || []).map((x) => `• ${x}`).join('\n') : i.description || '';
       const h1 = height(i.label, 255, 10.5, true);
       const h = h1 + (more ? height(more, 255, 9) + 4 : 0) + 20;
       if (room(h)) head();

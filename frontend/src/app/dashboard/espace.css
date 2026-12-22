@@ -869,3 +869,8 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
 .quote-send-ways > div { display: grid; gap: 8px; align-content: start; }
 .quote-send-ways .btn { justify-content: center; }
 .quote-label { height: 34px; min-width: 190px; font-weight: 600; }
+.item-desc { white-space: pre-line; margin-top: 4px; }
+.t tr.has-desc > td { border-bottom: 0; }
+.quote-desc { padding-top: 0 !important; }
+/* Sur téléphone le tableau défile : la description reste à la largeur de l'écran */
+@media (max-width: 640px) { .quote-desc .field { position: sticky; left: 14px; width: calc(100vw - 80px); } }

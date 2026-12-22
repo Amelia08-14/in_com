@@ -87,7 +87,7 @@ function CartModal({ id, onClose, onDone }: { id: number; onClose: () => void; o
               <tbody>
                 {c.items.map((i: any) => (
                   <tr key={i.id}>
-                    <td><b>{i.label}</b><span className="sub">{i.kind === 'offer' ? 'Offre' : i.kind === 'custom' ? 'Formule sur mesure' : i.kind === 'devis' ? 'Sur devis' : 'Service'}</span></td>
+                    <td><b>{i.label}</b><span className="sub">{i.kind === 'offer' ? 'Offre' : i.kind === 'custom' ? 'Formule sur mesure' : i.kind === 'devis' ? 'Sur devis' : 'Service'}</span>{i.description && <span className="sub item-desc">{i.description}</span>}</td>
                     <td>{i.quantity}</td>
                     <td>{i.kind === 'devis' ? 'Sur devis' : FORMULA.includes(i.kind) ? `${fmtDA(i.unit_price)} / mois` : fmtDA(i.unit_price)}</td>
                     <td>{i.kind === 'devis' ? '—' : fmtDA(i.total)}</td>

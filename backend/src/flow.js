@@ -344,7 +344,7 @@ function serviceJob(label) {
   return { role: 'graphiste', type: 'conception' };
 }
 
-async function createServiceTask({ prospectId, dossierId, label, quantity = 1, byUserId = null, origin = 'Service', due = null }) {
+async function createServiceTask({ prospectId, dossierId, label, quantity = 1, byUserId = null, origin = 'Service', due = null, description = '' }) {
   const job = serviceJob(label);
   const p = await one('SELECT name FROM prospects WHERE id=?', [prospectId]);
   let who = await one(
@@ -363,7 +363,7 @@ async function createServiceTask({ prospectId, dossierId, label, quantity = 1, b
   const theme = `${quantity > 1 ? `${quantity} × ` : ''}${label} · ${p?.name}`.slice(0, 200);
   const r = await q(
     `INSERT INTO tasks (prospect_id, dossier_id, assigned_to, type, theme, brief, priority, due_date) VALUES (?,?,?,?,?,?,1,?)`,
-    [prospectId, dossierId || null, who.id, job.type, theme, `${origin} payé par le client. Réalisez-le puis déposez le lien : il part en validation.`, due && due > ymd() ? due : ymd()]);
+    [prospectId, dossierId || null, who.id, job.type, theme, `${description ? `${description}\n\n` : ''}${origin} payé par le client. Réalisez-le puis déposez le lien : il part en validation.`, due && due > ymd() ? due : ymd()]);
   await q("INSERT INTO task_history (task_id, user_id, action, status, note) VALUES (?,?, 'creation_manuelle', 'a_faire', ?)", [r.insertId, byUserId, origin]);
   await notify(who.id, `Nouvelle tâche (${p?.name}) : ${theme}. Réalisez-la puis déposez le lien dans Mes tâches.`, '/dashboard/taches');
   await require('./suspension').syncPaused(prospectId);

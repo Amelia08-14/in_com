@@ -31,6 +31,13 @@ function newCode() {
   return 'IC-' + [...b].map((x) => ALPHA[x % ALPHA.length]).join('');
 }
 
+// Description d'une prestation, écrite par l'équipe et lue par le client (retours à la ligne gardés)
+function cleanDescription(v) {
+  const text = String(v || '').replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (text.length > 1000 || text.split('\n').length > 25) throw new HttpError(400, 'Description trop longue : 1 000 caractères et 25 lignes maximum par prestation');
+  return text || null;
+}
+
 const qty999 = (v) => Math.min(999, Math.max(0, parseInt(v, 10) || 0));
 
 // allowCustom : la formule sur mesure (quotas et prix choisis) n'est proposée que dans le CRM, par un commercial
@@ -40,6 +47,7 @@ async function priceItems(raw, { allowCustom = false } = {}) {
   const items = [];
   for (const it of raw) {
     const qty = Math.min(50, Math.max(1, parseInt(it.quantity, 10) || 1));
+    const description = allowCustom ? cleanDescription(it.description) : null;
     if (it.kind === 'offer') {
       const o = await one('SELECT * FROM offers WHERE code=? AND active=1', [String(it.ref)]);
       if (!o) throw new HttpError(400, 'Formule inconnue');
@@ -52,11 +60,11 @@ async function priceItems(raw, { allowCustom = false } = {}) {
       const price = Math.min(100000000, Math.max(0, parseInt(it.unit_price, 10) || 0));
       if (label.length < 2) throw new HttpError(400, 'Service écrit à la main : indiquez son nom');
       if (!price) throw new HttpError(400, `Service « ${label} » : indiquez son prix`);
-      items.push({ kind: 'service', ref: 'libre', label, months: null, quantity: qty, unit_price: price, total: price * qty });
+      items.push({ kind: 'service', ref: 'libre', label, description, months: null, quantity: qty, unit_price: price, total: price * qty });
     } else if (it.kind === 'service') {
       const s = await one('SELECT * FROM services WHERE id=? AND active=1', [Number(it.ref)]);
       if (!s) throw new HttpError(400, 'Service inconnu');
-      items.push({ kind: 'service', ref: String(s.id), label: s.name, months: null, quantity: qty, unit_price: s.price, total: s.price * qty });
+      items.push({ kind: 'service', ref: String(s.id), label: s.name, description, months: null, quantity: qty, unit_price: s.price, total: s.price * qty });
     } else if (it.kind === 'custom' && allowCustom) {
       // Formule sur mesure : nombre de posts, stories et reels par mois, prix mensuel et durée choisis par le commercial
       const posts = qty999(it.posts_month), stories = qty999(it.stories_month), reels = qty999(it.reels_month);
@@ -67,17 +75,17 @@ async function priceItems(raw, { allowCustom = false } = {}) {
       const parts = [posts && `${posts} posts`, stories && `${stories} stories`, reels && `${reels} reels`].filter(Boolean).join(' · ');
       const networks = cleanNetworks(it.networks);
       items.push({ kind: 'custom', ref: 'custom', label: `Formule sur mesure : ${parts}${networks ? ` (${networks})` : ''}, ${months} mois`.slice(0, 160), months, quantity: 1, unit_price: price, total: price * months,
-        posts_month: posts, stories_month: stories, reels_month: reels, networks });
+        description, posts_month: posts, stories_month: stories, reels_month: reels, networks });
     } else if (it.kind === 'devis') {
       if (!DEVIS[it.ref]) throw new HttpError(400, 'Prestation inconnue');
       // Chiffrée par l'équipe : elle devient un service au prix saisi, compté dans le total et repris à la signature
       const price = allowCustom ? Math.min(100000000, Math.max(0, parseInt(it.unit_price, 10) || 0)) : 0;
+      const label = (allowCustom && String(it.label || '').trim().replace(/\s+/g, ' ').slice(0, 160)) || DEVIS[it.ref];
       if (price) {
-        const label = String(it.label || '').trim().replace(/\s+/g, ' ').slice(0, 160) || DEVIS[it.ref];
-        items.push({ kind: 'service', ref: 'libre', label, months: null, quantity: qty, unit_price: price, total: price * qty });
+        items.push({ kind: 'service', ref: 'libre', label, description, months: null, quantity: qty, unit_price: price, total: price * qty });
         continue;
       }
-      items.push({ kind: 'devis', ref: it.ref, label: DEVIS[it.ref], months: null, quantity: 1, unit_price: 0, total: 0 });
+      items.push({ kind: 'devis', ref: it.ref, label, description, months: null, quantity: allowCustom ? qty : 1, unit_price: 0, total: 0 });
     } else throw new HttpError(400, 'Article invalide');
   }
   if (items.filter((i) => ['offer', 'custom'].includes(i.kind)).length > 1) throw new HttpError(400, 'Une seule formule par panier : un pack ou une formule sur mesure');
@@ -86,8 +94,8 @@ async function priceItems(raw, { allowCustom = false } = {}) {
 
 async function insertItems(cartId, items) {
   for (const i of items) {
-    await q('INSERT INTO cart_items (cart_id, kind, ref, label, months, quantity, unit_price, total, posts_month, stories_month, reels_month, networks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-      [cartId, i.kind, i.ref, i.label, i.months, i.quantity, i.unit_price, i.total, i.posts_month ?? null, i.stories_month ?? null, i.reels_month ?? null, i.networks ?? null]);
+    await q('INSERT INTO cart_items (cart_id, kind, ref, label, description, months, quantity, unit_price, total, posts_month, stories_month, reels_month, networks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      [cartId, i.kind, i.ref, i.label, i.description ?? null, i.months, i.quantity, i.unit_price, i.total, i.posts_month ?? null, i.stories_month ?? null, i.reels_month ?? null, i.networks ?? null]);
   }
 }
 
@@ -189,7 +197,7 @@ pub.get('/public/carts/:code', wrap(async (req, res) => {
     first_name: String(c.name).split(' ')[0], company: c.company,
     total_once: c.total_once, total_monthly: c.total_monthly,
     conseiller: c.assigned_name ? String(c.assigned_name).split(' ')[0] : null,
-    items: c.items.map(({ kind, label, months, quantity, unit_price, total }) => ({ kind, label, months, quantity, unit_price, total })),
+    items: c.items.map(({ kind, label, description, months, quantity, unit_price, total }) => ({ kind, label, description, months, quantity, unit_price, total })),
     events: c.events.map(({ status, note, created_at }) => ({ status, note, created_at })),
   });
 }));

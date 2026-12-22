@@ -465,6 +465,7 @@ CREATE TABLE cart_items (
   kind ENUM('offer','service','devis','custom') NOT NULL,   -- custom : formule sur mesure saisie par un commercial
   ref VARCHAR(40) NOT NULL,
   label VARCHAR(160) NOT NULL,
+  description TEXT NULL,                   -- explication d'une prestation sur mesure, visible par le client
   months INT NULL,
   quantity INT NOT NULL DEFAULT 1,
   unit_price INT NOT NULL DEFAULT 0,

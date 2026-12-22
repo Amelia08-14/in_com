@@ -82,7 +82,11 @@ async function launchProduction(dossierId, byUserId) {
   if (starting) {
     // Services ponctuels du devis ou de la formule sur mesure : une tâche chacun
     for (const it of await q('SELECT label, quantity FROM dossier_items WHERE dossier_id=?', [d.id])) {
-      if (await createServiceTask({ prospectId: d.prospect_id, dossierId: d.id, label: it.label, quantity: it.quantity, byUserId, origin: 'Service du dossier', due: d.launch_date && String(d.launch_date).slice(0, 10) })) created++;
+      // Description écrite dans le devis signé : elle devient le brief de la tâche
+      const line = await one(
+        `SELECT i.description FROM cart_items i JOIN carts c ON c.id=i.cart_id
+         WHERE c.dossier_id=? AND i.label=? AND i.description IS NOT NULL ORDER BY c.id DESC LIMIT 1`, [d.id, it.label]);
+      if (await createServiceTask({ prospectId: d.prospect_id, dossierId: d.id, description: line?.description, label: it.label, quantity: it.quantity, byUserId, origin: 'Service du dossier', due: d.launch_date && String(d.launch_date).slice(0, 10) })) created++;
     }
     await cartStep(d.id, 'en_production', 'Paiement reçu : la production a démarré');
     // Pour information : elle est l'interlocutrice du client, rien n'est bloqué si elle n'intervient pas

@@ -1,7 +1,7 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Demande de devis saisie par l'équipe pour un prospect ou un client de l'Univers (Ventes, ou juste après « Nouveau client »)
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Modal, useAction, useData } from '@/components/ui';
 import { api, API_URL, fmtDA } from '@/lib/api';
 import { useMe } from '@/lib/me';
@@ -10,7 +10,7 @@ import QuoteSend from '@/components/QuoteSend';
 import { NetworkPicker, toNetworks } from '@/components/CustomOffer';
 
 // Une formule par devis : un pack du catalogue (offer) ou une formule sur mesure (custom : quotas et prix choisis)
-type Line = { kind: 'offer' | 'service' | 'devis' | 'custom'; ref: string; label: string; months?: number; quantity: number; price: number;
+type Line = { kind: 'offer' | 'service' | 'devis' | 'custom'; ref: string; label: string; description?: string; months?: number; quantity: number; price: number;
   posts_month?: number; stories_month?: number; reels_month?: number; networks?: string[] };
 const FORMULA = ['offer', 'custom'];
 
@@ -23,7 +23,7 @@ export default function NewQuote({ onClose, onDone, initial = null, edit = null 
   const [matches, setMatches] = useState<any[]>([]);
   const [picked, setPicked] = useState<any>(edit ? { id: edit.prospect_id, name: edit.company || edit.name, phone: edit.phone } : initial);
   const [lines, setLines] = useState<Line[]>(() => (edit?.items || []).map((i: any) => ({
-    kind: i.kind, ref: i.ref === 'libre' ? `libre-${i.id}` : i.ref, label: i.kind === 'custom' ? 'Formule sur mesure' : i.kind === 'offer' ? i.label.replace(/, \d+ mois$/, '') : i.label, months: i.months || undefined, quantity: i.quantity, price: i.unit_price,
+    kind: i.kind, ref: i.ref === 'libre' ? `libre-${i.id}` : i.ref, label: i.kind === 'custom' ? 'Formule sur mesure' : i.kind === 'offer' ? i.label.replace(/, \d+ mois$/, '') : i.label, description: i.description || '', months: i.months || undefined, quantity: i.quantity, price: i.unit_price,
     posts_month: i.posts_month || 0, stories_month: i.stories_month || 0, reels_month: i.reels_month || 0, networks: toNetworks(i.networks),
   })));
   const [message, setMessage] = useState(edit?.message || '');
@@ -54,9 +54,9 @@ export default function NewQuote({ onClose, onDone, initial = null, edit = null 
   const customOk = !lines.some((l) => (l.kind === 'custom' && (!l.price || !((l.posts_month || 0) + (l.stories_month || 0) + (l.reels_month || 0)))) || (l.ref.startsWith('libre') && (!l.price || l.label.trim().length < 2)) || (l.kind === 'devis' && l.label.trim().length < 2));
 
   const submit = () => run(async () => {
-    const r = await api(edit ? `/carts/${edit.id}/items` : '/carts', { method: edit ? 'PUT' : 'POST', body: { prospect_id: picked.id, message, items: lines.map(({ kind, ref, label, months, quantity, price, posts_month, stories_month, reels_month, networks }) => (
-      kind === 'custom' ? { kind, ref, months, quantity, unit_price: price, posts_month, stories_month, reels_month, networks }
-        : ref.startsWith('libre') ? { kind, ref: 'libre', label, quantity, unit_price: price } : kind === 'devis' ? { kind, ref, label, quantity, unit_price: price } : { kind, ref, months, quantity })) } });
+    const r = await api(edit ? `/carts/${edit.id}/items` : '/carts', { method: edit ? 'PUT' : 'POST', body: { prospect_id: picked.id, message, items: lines.map(({ kind, ref, label, description, months, quantity, price, posts_month, stories_month, reels_month, networks }) => (
+      kind === 'custom' ? { kind, ref, description, months, quantity, unit_price: price, posts_month, stories_month, reels_month, networks }
+        : ref.startsWith('libre') ? { kind, ref: 'libre', label, description, quantity, unit_price: price } : kind === 'devis' ? { kind, ref, label, description, quantity, unit_price: price } : { kind, ref, description, months, quantity })) } });
     if (edit) onClose(); else setSaved(r);
   }, edit ? 'Devis modifié' : 'Demande de devis enregistrée', onDone);
 
@@ -126,7 +126,8 @@ export default function NewQuote({ onClose, onDone, initial = null, edit = null 
             <thead><tr><th>Article</th><th>Détail</th><th>Montant</th><th></th></tr></thead>
             <tbody>
               {lines.map((l, i) => (
-                <tr key={`${l.kind}-${l.ref}`}>
+                <Fragment key={`${l.kind}-${l.ref}`}>
+                <tr className={l.kind === 'offer' ? undefined : 'has-desc'}>
                   <td>{l.kind === 'devis' || l.ref.startsWith('libre')
                     ? <input className="input quote-label" aria-label="Nom de la prestation" value={l.label} maxLength={160} onChange={(e) => setLine(i, { label: e.target.value })} />
                     : <b>{l.label}</b>}</td>
@@ -150,6 +151,11 @@ export default function NewQuote({ onClose, onDone, initial = null, edit = null 
                   <td>{l.kind === 'devis' && !l.price ? 'Prix à indiquer' : FORMULA.includes(l.kind) ? `${fmtDA(l.price)} / mois` : fmtDA(l.price * l.quantity)}</td>
                   <td><button className="btn btn-ghost btn-xs" onClick={() => setLines(lines.filter((_, k) => k !== i))}>Retirer</button></td>
                 </tr>
+                {l.kind !== 'offer' && <tr><td colSpan={4} className="quote-desc">
+                  <label className="field"><span>Description, visible par le client (facultatif)</span>
+                    <textarea className="textarea" rows={5} maxLength={1000} value={l.description || ''} onChange={(e) => setLine(i, { description: e.target.value })} placeholder="Ce que comprend la prestation : livrables, nombre de propositions, retouches, formats, délais…" /></label>
+                </td></tr>}
+                </Fragment>
               ))}
             </tbody>
           </table></div>

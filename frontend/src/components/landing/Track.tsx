@@ -35,7 +35,7 @@ const STEPS: [string, string, string][] = [
 type Cart = {
   pdf?: boolean; code: string; status: string; created_at: string; updated_at: string; first_name: string; company: string | null;
   total_once: number; total_monthly: number; conseiller: string | null;
-  items: { kind: string; label: string; months: number | null; quantity: number; unit_price: number; total: number }[];
+  items: { kind: string; label: string; description?: string | null; months: number | null; quantity: number; unit_price: number; total: number }[];
   events: { status: string; note: string | null; created_at: string }[];
 };
 
@@ -108,7 +108,7 @@ export function TrackView({ code }: { code: string }) {
         <ul>
           {cart.items.map((i, k) => (
             <li key={k}>
-              <span>{i.label}{i.kind === 'service' && i.quantity > 1 && ` × ${i.quantity}`}</span>
+              <span>{i.label}{i.kind === 'service' && i.quantity > 1 && ` × ${i.quantity}`}{i.description && <small className="muted" style={{ display: 'block', whiteSpace: 'pre-line', marginTop: 4 }}>{i.description}</small>}</span>
               <b>{i.kind === 'devis' ? 'Sur devis' : ['offer', 'custom'].includes(i.kind) ? `${fmt(i.unit_price)} DA / mois` : `${fmt(i.total)} DA`}</b>
             </li>
           ))}
