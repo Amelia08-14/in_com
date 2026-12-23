@@ -67,7 +67,7 @@ function MyTasks() {
 
   return (
     <>
-      <PageHead title="Mes tâches du jour" sub="Vous choisissez l’ordre : l’essentiel est de tout terminer. Classement par défaut : modifications en retard, clients en retard, priorité, deadline." />
+      <PageHead title="Mes tâches du jour" sub="Vous choisissez l’ordre : l’essentiel est de tout terminer. Vos clients prioritaires sont en premier, puis les retards et les échéances." />
       {stats && (
         <div className="card" style={{ marginBottom: 18 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, flexWrap: 'wrap', gap: 10 }}>
@@ -116,7 +116,7 @@ function MyTasks() {
               {list.map((t) => (
                 <tr key={t.id} className="click" onClick={() => setOpen(t.id)}>
                   <td><b>{t.theme}</b>{t.last_note && part === 'modification' && <span className="sub">« {t.last_note} »</span>}</td>
-                  <td>{t.client_name}</td>
+                  <td>{t.client_name}{Number(t.client_priority) === 1 && <span className="sub"><span className="badge accent">Client prioritaire</span></span>}</td>
                   <td>{TYPE_ONE[t.type] || t.type}</td>
                   <td>{t.priority === 1 ? <span className="badge accent">Haute</span> : 'Normale'}</td>
                   <td>{fmtDate(t.due_date)} {t.late ? <span className="badge danger">En retard</span> : null}</td>

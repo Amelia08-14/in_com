@@ -632,6 +632,18 @@ router.get('/dashboard', wrap(async (req, res) => {
     add('Clients gérés', await count('SELECT COUNT(*) n FROM client_assignments WHERE user_id=?', [id]));
     return send({ kpis });
   }
+  if (u.role === 'finance') {
+    const clients = await require('./finance').loadClients();
+    const total = (k) => clients.reduce((s, c) => s + c[k], 0);
+    const da = (n) => `${n.toLocaleString('fr-FR')} DA`;
+    const nb = (n) => `${n} client${n > 1 ? 's' : ''}`;
+    const month = ymd().slice(0, 7);
+    add('Reste à recevoir', da(total('rest')), nb(clients.filter((c) => c.rest > 0).length), 'accent', '/dashboard/finance');
+    add('En retard', da(total('late')), `${nb(clients.filter((c) => c.late > 0).length)} à relancer`, total('late') ? 'warn' : null, '/dashboard/finance?filtre=retard');
+    add('Reçu ce mois', da(clients.flatMap((c) => c.payments).filter((p) => p.month === month).reduce((s, p) => s + p.amount, 0)), null, null, '/dashboard/finance');
+    add('Personnes affectées sans commission', clients.reduce((s, c) => s + c.team.filter((m) => m.active && !m.commissions.length).length, 0), 'tous clients confondus', null, '/dashboard/finance');
+    return send({ kpis });
+  }
   if (u.role === 'recouvrement') {
     add('Dossiers à encaisser', await count("SELECT COUNT(*) n FROM dossiers WHERE status='signe' AND (offer_id IS NOT NULL OR EXISTS (SELECT 1 FROM dossier_items i WHERE i.dossier_id=dossiers.id))"), 'confirmez le paiement : la production démarre', 'warn');
     // Échéancier : retards calculés à partir des encaissements réels, et échéances du mois

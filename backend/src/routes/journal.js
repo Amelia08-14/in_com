@@ -3,9 +3,9 @@
 // - chacun note son avancement, ses échanges avec le client et son rapport du jour ;
 // - le responsable communication (et la direction, le responsable technique) voit tout, par personne et par client.
 const router = require('express').Router();
-const { q, one } = require('../db');
-const { allow, PRODUCTION, CC_STANDBY } = require('../auth');
-const { notify, notifyRole, ymd, wrap, HttpError } = require('../util');
+const { q, one, pool } = require('../db');
+const { allow, rolesOf, PRODUCTION, CC_STANDBY } = require('../auth');
+const { notify, notifyRole, ymd, wrap, HttpError, clientPriority } = require('../util');
 const { assertActive } = require('../suspension');
 
 const MANAGERS = ['admin', 'responsable_communication', 'responsable_technique'];
@@ -58,7 +58,7 @@ router.get('/week', team, wrap(async (req, res) => {
        (t.due_date < CURDATE() AND t.status IN (?)) AS late, i.publish_date,
        (SELECT COUNT(*) FROM team_reports r WHERE r.task_id=t.id AND r.kind='deplacement') AS moves
      FROM tasks t JOIN prospects p ON p.id=t.prospect_id JOIN users u ON u.id=t.assigned_to LEFT JOIN editorial_items i ON i.task_id=t.id
-     WHERE ${where.join(' AND ')} ORDER BY t.due_date, t.priority, t.id LIMIT 1000`, [OPEN, ...params]));
+     WHERE ${where.join(' AND ')} ORDER BY t.due_date, ${clientPriority('t.assigned_to')}, t.priority, t.id LIMIT 1000`, [OPEN, ...params]));
 }));
 
 // Déplacer une ou plusieurs tâches vers un autre jour : la raison est obligatoire et part dans le suivi
@@ -129,6 +129,87 @@ router.delete('/:id(\\d+)', team, wrap(async (req, res) => {
   if (r.user_id !== req.user.id || !r.today || !['avancement', 'echange', 'journee'].includes(r.kind)) throw new HttpError(403, 'Seul votre rapport du jour peut être retiré');
   await q('DELETE FROM team_reports WHERE id=?', [r.id]);
   res.json({ ok: true });
+}));
+
+// ───────── Rapport du jour : les tâches à cocher, avec un commentaire en face ─────────
+// Cocher ne rend pas la tâche à la place de la personne : le fichier s'envoie toujours depuis la tâche.
+// Une tâche déjà rendue ou publiée aujourd'hui est cochée toute seule.
+const GIVEN = ['creation', 'modification', 'publication'];
+async function dayTasks(userId) {
+  const me = await one('SELECT role, extra_roles FROM users WHERE id=?', [userId]);
+  const given = 'EXISTS (SELECT 1 FROM task_history h WHERE h.task_id=t.id AND h.user_id=? AND h.action IN (?) AND h.created_at >= CURDATE())';
+  // Le community manager a aussi les contenus validés à publier aujourd'hui chez ses clients
+  const cm = rolesOf(me).includes('community_manager');
+  const rows = await q(
+    `SELECT t.id, t.theme, t.type, t.part, t.status, t.due_date, p.name AS client_name, i.publish_date, ${given} AS given, ${clientPriority('?')} AS client_priority
+     FROM tasks t JOIN prospects p ON p.id=t.prospect_id LEFT JOIN editorial_items i ON i.task_id=t.id
+     WHERE t.paused=0 AND ((t.assigned_to=? AND t.status IN (?) AND t.due_date<=CURDATE()) OR ${given}
+       ${cm ? "OR (t.status='validee' AND i.publish_date<=CURDATE() AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=t.prospect_id AND ca.user_id=?))" : ''})
+     GROUP BY t.id, i.publish_date ORDER BY client_priority, p.name, t.due_date, t.priority, t.id LIMIT 300`,
+    [userId, GIVEN, userId, userId, OPEN, userId, GIVEN, ...(cm ? [userId] : [])]);
+  const today = ymd();
+  return rows.map((t) => {
+    const open = OPEN.includes(t.status);
+    const publish = t.status === 'validee' && !Number(t.given);
+    const due = String(publish ? t.publish_date : t.due_date).slice(0, 10);
+    const rendered = !!Number(t.given) && !open;
+    return { id: t.id, label: `${publish ? 'Publier : ' : t.part === 'modification' ? 'Modifier : ' : ''}${t.theme || t.type}`, type: t.type, client_name: t.client_name, client_priority: Number(t.client_priority), due_date: due, late: !rendered && due < today, rendered };
+  });
+}
+const myReport = (userId) => one("SELECT r.id, r.created_at FROM team_reports r WHERE r.user_id=? AND r.kind='journee' AND r.created_at >= CURDATE() AND EXISTS (SELECT 1 FROM daily_checks c WHERE c.report_id=r.id) ORDER BY r.id DESC LIMIT 1", [userId]);
+
+router.get('/today', allow(...TEAM), wrap(async (req, res) => {
+  const sent = await myReport(req.user.id);
+  const checks = sent ? await q('SELECT task_id, label, done, note FROM daily_checks WHERE report_id=? ORDER BY id', [sent.id]) : [];
+  res.json({ day: ymd(), tasks: await dayTasks(req.user.id), sent_at: sent?.created_at || null, checks });
+}));
+
+// Envoyer son rapport ; renvoyé dans la journée, il remplace le précédent
+router.post('/today', allow(...TEAM), wrap(async (req, res) => {
+  const given = Object.fromEntries([].concat(req.body?.tasks || []).map((x) => [Number(x?.id), x]));
+  const clean = (v) => String(v ?? '').trim().slice(0, 500) || null;
+  const lines = (await dayTasks(req.user.id)).map((t) => ({ task_id: t.id, label: t.label.slice(0, 200), client_name: t.client_name, done: t.rendered || given[t.id]?.done === true, rendered: t.rendered, late: t.late, note: clean(given[t.id]?.note) }));
+  const why = lines.find((l) => l.late && !l.done && !l.note);
+  if (why) throw new HttpError(400, `Expliquez le retard de « ${why.label} » (${why.client_name})`);
+  for (const x of [].concat(req.body?.others || []).slice(0, 30)) {
+    const label = String(x?.label || '').trim().slice(0, 200);
+    if (label) lines.push({ task_id: null, label, client_name: null, done: true, rendered: false, late: false, note: clean(x.note) });
+  }
+  if (!lines.length) throw new HttpError(400, 'Ajoutez au moins une chose faite aujourd’hui');
+  const done = lines.filter((l) => l.done).length;
+  const left = lines.filter((l) => !l.done).map((l) => `${l.label} (${l.client_name})${l.note ? ` : ${l.note}` : ''}`);
+  const summary = `${done} sur ${lines.length} fait${done > 1 ? 's' : ''}.${left.length ? ` Pas fait : ${left.join(' ; ')}` : ''}`.slice(0, 1000);
+  const old = await myReport(req.user.id);
+  const c = await pool.getConnection();
+  try {
+    await c.beginTransaction();
+    if (old) await c.query('DELETE FROM team_reports WHERE id=?', [old.id]);
+    const [r] = await c.query("INSERT INTO team_reports (user_id, kind, note) VALUES (?, 'journee', ?)", [req.user.id, summary]);
+    await c.query('INSERT INTO daily_checks (report_id, task_id, label, client_name, done, rendered, late, note) VALUES ?', [lines.map((l) => [r.insertId, l.task_id, l.label, l.client_name, l.done, l.rendered, l.late, l.note])]);
+    await c.commit();
+  } catch (e) { await c.rollback(); throw e; } finally { c.release(); }
+  res.json({ ok: true, done, total: lines.length });
+}));
+
+// Pour les responsables : le rapport de chacun, tâche par tâche, un jour donné
+async function dailyReports(from, to, userId = null) {
+  const rows = await q(
+    `SELECT c.*, r.user_id, r.created_at, u.name AS user_name, u.role FROM daily_checks c JOIN team_reports r ON r.id=c.report_id JOIN users u ON u.id=r.user_id
+     WHERE r.created_at >= ? AND r.created_at < ? + INTERVAL 1 DAY ${userId ? 'AND r.user_id=?' : ''} ORDER BY r.created_at, u.name, c.done, c.id`, userId ? [from, to, userId] : [from, to]);
+  return rows.map((r) => ({ ...r, done: !!r.done, rendered: !!r.rendered, late: !!r.late }));
+}
+router.get('/daily', allow('responsable_communication', 'responsable_technique'), wrap(async (req, res) => {
+  const day = DAY.test(req.query.day || '') ? req.query.day : ymd();
+  const rows = await dailyReports(day, day);
+  const people = await q(`SELECT id, name, role FROM users WHERE active=1 AND (role IN (?) OR ${FOLLOWED.map(() => 'FIND_IN_SET(?, extra_roles)').join(' OR ')}) ORDER BY name`, [FOLLOWED, ...FOLLOWED]);
+  // Rapport écrit librement (ancienne forme) : il compte aussi
+  const free = await q("SELECT user_id, note, created_at FROM team_reports r WHERE kind='journee' AND created_at >= ? AND created_at < ? + INTERVAL 1 DAY AND NOT EXISTS (SELECT 1 FROM daily_checks c WHERE c.report_id=r.id)", [day, day]);
+  for (const r of rows) if (!people.some((p) => p.id === r.user_id)) people.push({ id: r.user_id, name: r.user_name, role: r.role });
+  res.json(people.map((p) => {
+    const lines = rows.filter((r) => r.user_id === p.id);
+    const text = free.filter((f) => f.user_id === p.id);
+    return { ...p, sent_at: lines[0]?.created_at || text[0]?.created_at || null, text: text.map((f) => f.note), lines: lines.map(({ id, task_id, label, client_name, done, rendered, late, note }) => ({ id, task_id, label, client_name, done, rendered, late, note })) };
+  }));
 }));
 
 // ───────── Rapports : saisies de l'équipe et actions enregistrées par le CRM ─────────
@@ -264,6 +345,14 @@ router.get('/export', allow('responsable_communication', 'responsable_technique'
     const lines = [head, ...rows.map((r) => [r.name, r.team.map((m) => m.name).join(', '), r.planned, r.done, r.late, r.waiting, r.waiting ? r.waiting_days : '', r.client_returns, r.team_returns, r.validated, r.last_return, r.exchanges, r.last_exchange ? fr(r.last_exchange) : '', r.tickets, r.calendar ? CAL[r.calendar] || r.calendar : '', r.alerts.join(' · ')])];
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="rapport-clients.csv"');
+    return res.send(`\uFEFF${lines.map((l) => l.map(cell).join(';')).join('\r\n')}`);
+  }
+  if (req.query.view === 'jour') {
+    const [from, to] = period(req.query);
+    const head = ['Date', 'Heure', 'Collaborateur', 'Client', 'Tâche', 'Fait', 'Rendue dans le CRM', 'En retard', 'Commentaire'];
+    const lines = [head, ...(await dailyReports(from, to)).map((r) => [fr(r.created_at), String(r.created_at).slice(11, 16), r.user_name, r.client_name, r.label, r.done ? 'Oui' : 'Non', r.rendered ? 'Oui' : r.task_id ? 'Non' : '', r.late ? 'Oui' : 'Non', r.note])];
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="rapports-du-jour.csv"');
     return res.send(`\uFEFF${lines.map((l) => l.map(cell).join(';')).join('\r\n')}`);
   }
   const rows = await feed(req.user, req.query);

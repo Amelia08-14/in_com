@@ -14,13 +14,14 @@ const QUICK: Record<string, [string, string][]> = {
   commercial_sedentaire: [['/dashboard/reporting?new=1', 'Déclarer un appel'], ['/dashboard/deals', 'Mes deals'], ['/dashboard/ventes?onglet=commandes', 'Commandes à valider']],
   commercial_terrain: [['/dashboard/reporting?new=1', 'Déclarer une visite'], ['/dashboard/calendrier', 'Mes RDV'], ['/dashboard/univers', 'Mon secteur']],
   responsable_commercial: [['/dashboard/deals?status=a_attribuer', 'Attribuer les deals'], ['/dashboard/reporting', 'Reporting équipe'], ['/dashboard/ventes?onglet=demandes', 'Demandes du site']],
-  responsable_communication: [['/dashboard/dossiers?status=signe', 'Vérifier les paiements'], ['/dashboard/suivi?onglet=clients', 'Rapport par client'], ['/dashboard/dossiers?status=retard', 'Paiements en retard'], ['/dashboard/suivi', 'Rapport par personne']],
+  responsable_communication: [['/dashboard/dossiers?status=signe', 'Vérifier les paiements'], ['/dashboard/suivi?onglet=clients', 'Rapport par client'], ['/dashboard/dossiers?status=retard', 'Paiements en retard'], ['/dashboard/suivi?onglet=jour', 'Rapport du jour'], ['/dashboard/suivi', 'Rapport par personne']],
   responsable_technique: [['/dashboard/validation', 'Valider les conceptions'], ['/dashboard/suivi?onglet=clients', 'Rapport par client'], ['/dashboard/suivi?onglet=graphistes', 'Statistiques équipe'], ['/dashboard/clients', 'Attribuer les clients']],
   charge_clientele: [['/dashboard/validation', 'Présenter aux clients'], ['/dashboard/dossiers', 'Mes dossiers'], ['/dashboard/sav', 'SAV']],
-  graphiste: [['/dashboard/taches', 'Mes tâches du jour'], ['/dashboard/suivi?onglet=chiffres', 'Ma progression']],
-  community_manager: [['/dashboard/validation', 'Contenus à publier']],
+  graphiste: [['/dashboard/taches', 'Mes tâches du jour'], ['/dashboard/suivi?onglet=jour', 'Mon rapport du jour'], ['/dashboard/suivi?onglet=chiffres', 'Ma progression']],
+  community_manager: [['/dashboard/validation', 'Contenus à publier'], ['/dashboard/suivi?onglet=jour', 'Mon rapport du jour']],
   client: [['/#offres', 'Demander un devis'], ['/espace-client/demandes', 'Mes demandes'], ['/espace-client/a-valider', 'Valider mes contenus'], ['/espace-client/support', 'Contacter le support']],
   recouvrement: [['/dashboard/ventes?onglet=commandes', 'Commandes à encaisser']],
+  finance: [['/dashboard/finance', 'Paiements des clients'], ['/dashboard/finance?onglet=commissions', 'Commissions de l’équipe']],
 };
 
 export default function Dashboard() {

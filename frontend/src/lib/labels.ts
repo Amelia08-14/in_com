@@ -17,6 +17,7 @@ export const ROLE_LABELS: Record<string, string> = {
   media_buyer: 'Media buyer',
   developpeur: 'Développeur (IN DEV)',
   recouvrement: 'Recouvrement',
+  finance: 'Finance',
   client: 'Client',
 };
 

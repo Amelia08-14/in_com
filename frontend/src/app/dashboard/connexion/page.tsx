@@ -7,7 +7,7 @@ import '../espace.css';
 const DEMO = [
   ['ceo', 'admin'], ['resp.commercial', 'responsable_commercial'], ['sedentaire', 'commercial_sedentaire'], ['terrain', 'commercial_terrain'],
   ['resp.com', 'responsable_communication'], ['resp.tech', 'responsable_technique'], ['cc', 'charge_clientele'], ['gd', 'graphiste'],
-  ['cm', 'community_manager'], ['photo', 'photographe'], ['dev', 'developpeur'], ['recouvrement', 'recouvrement'],
+  ['cm', 'community_manager'], ['photo', 'photographe'], ['dev', 'developpeur'], ['recouvrement', 'recouvrement'], ['finance', 'finance'],
 ];
 
 // /dashboard/connexion : connexion de l'équipe. Un client qui s'y connecte est envoyé vers /espace-client.

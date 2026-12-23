@@ -5,6 +5,7 @@ import { Modal, PageHead, Progress, useAction, useData, Empty } from '@/componen
 import ClientFiles from '@/components/ClientFiles';
 import { SuspendClient } from '@/components/Suspension';
 import Link from 'next/link';
+import ClientPriorities from '@/components/ClientPriorities';
 import ClientAccounts from '@/components/ClientAccounts';
 import { ROLE_LABELS } from '@/lib/labels';
 import { api } from '@/lib/api';
@@ -18,6 +19,7 @@ export default function Clients() {
   const [docs, setDocs] = useState<any>(null);
   const [suspend, setSuspend] = useState<any>(null);
   const [accounts, setAccounts] = useState(false);
+  const [prio, setPrio] = useState(false);
   const canAccess = ['admin', 'responsable_communication', 'responsable_commercial'].includes(me.role);
   // Rôles lisibles dans la colonne Équipe (« graphiste » → « Graphiste »)
   const team = (t: string) => t.replace(/\(([a-z_]+)\)/g, (_, r) => `(${ROLE_LABELS[r] || r})`);
@@ -28,7 +30,7 @@ export default function Clients() {
       <PageHead
         title={canAssign ? 'Clients & quotas' : 'Mes clients'}
         sub="Offre souscrite, quota mensuel de conceptions et de stories, réalisé et restant ce mois-ci."
-        actions={canAccess ? <button className="btn btn-dark" onClick={() => setAccounts(true)}>Accès des clients à leur espace</button> : undefined}
+        actions={<>{canAssign && <button className="btn btn-primary" onClick={() => setPrio(true)}>Priorités par personne</button>}{canAccess && <button className="btn btn-dark" onClick={() => setAccounts(true)}>Accès des clients à leur espace</button>}</>}
       />
       {rows?.length === 0 ? <Empty>Aucun client attribué.</Empty> : (
         <div className="table-wrap">
@@ -37,7 +39,7 @@ export default function Clients() {
             <tbody>
               {rows?.map((c) => (
                 <tr key={c.id}>
-                  <td><b>{c.name}</b>{c.suspended_at && <span className="badge danger" style={{ marginLeft: 6 }}>Suspendu</span>}{c.priority === 1 && <span className="badge accent" style={{ marginLeft: 6 }}>Prioritaire</span>}
+                  <td><b>{c.name}</b>{c.suspended_at && <span className="badge danger" style={{ marginLeft: 6 }}>Suspendu</span>}{c.priority === 1 && <span className="badge accent" style={{ marginLeft: 6 }}>Prioritaire</span>}{!canAssign && c.priority === 3 && <span className="badge neutral" style={{ marginLeft: 6 }}>Priorité basse</span>}
                     {c.contract_no && <span className="sub">Contrat N° {c.contract_no}</span>}
                     <span className="sub"><button type="button" className="link-btn" onClick={() => setDocs(c)}>Charte, logos & documents{Number(c.files_count) ? ` (${c.files_count})` : ''}</button></span>
                     {c.suspended_at ? <span className="sub">{c.suspend_reason || 'Retard de paiement'}{canAssign && <> · <Link className="link-btn" href="/dashboard/dossiers?status=suspendu">Réactiver</Link></>}</span>
@@ -61,6 +63,7 @@ export default function Clients() {
         </div>
       )}
       {suspend && <SuspendClient client={suspend} onClose={() => setSuspend(null)} onDone={reload} />}
+      {prio && <ClientPriorities onClose={() => setPrio(false)} />}
       {accounts && <ClientAccounts onClose={() => setAccounts(false)} />}
       {docs && (
         <Modal title={`Documents · ${docs.name}`} onClose={() => { setDocs(null); reload(); }} wide>

@@ -29,6 +29,7 @@ app.use('/api/files', auth, require('./routes/files'));
 app.use('/api/planning', auth, require('./routes/planning'));
 app.use('/api/editorial', auth, require('./routes/editorial'));
 app.use('/api/journal', auth, require('./routes/journal'));
+app.use('/api/finance', auth, require('./routes/finance').router);
 app.use('/api/pilotage', auth, require('./routes/pilotage'));
 app.use('/api/emailing', auth, emailing.crm);
 

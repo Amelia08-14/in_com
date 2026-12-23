@@ -28,6 +28,7 @@ const USERS = [
   ['Selma Media Buyer', 'media@incom.dz', 'media_buyer'],
   ['Anis IN DEV', 'dev@incom.dz', 'developpeur'],
   ['Farid Recouvrement', 'recouvrement@incom.dz', 'recouvrement'],
+  ['Meriem Finance', 'finance@incom.dz', 'finance'],
   ['Clinique El Feth (client)', 'client@incom.dz', 'client'],
 ];
 

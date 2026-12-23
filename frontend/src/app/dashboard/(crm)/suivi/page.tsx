@@ -8,6 +8,7 @@ import EquipeGd from '../equipe-gd/page';
 import MonReporting from '../mon-reporting/page';
 import { Empty, PageHead, Tabs, useData, useToast } from '@/components/ui';
 import TaskModal from '@/components/TaskModal';
+import { MyDay, TeamDay } from '@/components/DailyReport';
 import { MoveModal, ReportForm, ReportRow, dayStr } from '@/components/Journal';
 import { API_URL, api, fmtDate, getToken, qs } from '@/lib/api';
 import { useMe } from '@/lib/me';
@@ -102,7 +103,7 @@ function Reports({ filter, range, manager, clients }: { filter: any; range: { fr
   }
   return (
     <>
-      <div className="card" style={{ marginBottom: 16 }}><h2>Faire un rapport</h2><ReportForm kinds={['journee', 'echange']} clients={clients} onDone={reload} /></div>
+      <div className="card" style={{ marginBottom: 16 }}><h2>{manager ? 'Faire un rapport' : 'Noter un échange avec un client'}</h2><ReportForm kinds={manager ? ['journee', 'echange'] : ['echange']} clients={clients} onDone={reload} /></div>
       <div className="filters">
         <select className="select" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Type de rapport">
           <option value="">Tous les rapports</option><option value="journee">Rapports du jour</option><option value="echange">Échanges client</option><option value="avancement">Avancements</option>
@@ -209,13 +210,13 @@ function PeopleView({ range }: { range: { from: string; to: string } }) {
 export default function Suivi() {
   const me = useMe();
   const manager = MANAGERS.includes(me.role);
-  const [tab, setTab] = useState(manager ? (['admin', 'responsable_communication'].includes(me.role) ? 'toute' : 'equipe') : 'semaine');
+  const [tab, setTab] = useState(manager ? (['admin', 'responsable_communication'].includes(me.role) ? 'toute' : 'equipe') : 'jour');
   // Lien direct vers un onglet : /dashboard/suivi?onglet=clients
   useEffect(() => { const o = new URLSearchParams(window.location.search).get('onglet'); if (o) setTab(o); }, []);
   const stats = ['graphiste', 'photographe'].includes(me.role);
   const items: [string, string][] = manager
-    ? [...(['admin', 'responsable_communication'].includes(me.role) ? [['toute', 'Toute l’équipe'] as [string, string]] : []), ['equipe', 'Production'], ['clients', 'Par client'], ['semaine', 'Semaine'], ['rapports', 'Rapports'], ['bilan', 'Bilan'], ['graphistes', 'Graphistes']]
-    : [['semaine', 'Ma semaine'], ['rapports', 'Mes rapports'], ['bilan', 'Bilan'], ...(stats ? [['chiffres', 'Mes chiffres'] as [string, string]] : [])];
+    ? [...(['admin', 'responsable_communication'].includes(me.role) ? [['toute', 'Toute l’équipe'] as [string, string]] : []), ['jour', 'Rapport du jour'], ['equipe', 'Production'], ['clients', 'Par client'], ['semaine', 'Semaine'], ['rapports', 'Rapports'], ['bilan', 'Bilan'], ['graphistes', 'Graphistes']]
+    : [['jour', 'Mon rapport du jour'], ['semaine', 'Ma semaine'], ['rapports', 'Mes rapports'], ['bilan', 'Bilan'], ...(stats ? [['chiffres', 'Mes chiffres'] as [string, string]] : [])];
   const embedded = ['bilan', 'graphistes', 'chiffres'].includes(tab);
   const [user, setUser] = useState('');
   const [client, setClient] = useState('');
@@ -231,7 +232,7 @@ export default function Suivi() {
       <PageHead title="Rapports"
         sub={manager ? 'Toute l’équipe et tous les clients au même endroit : qui fait quoi, ce qui est en retard, les retours des clients et les échanges.' : 'Organisez vos tâches jour par jour, notez votre avancement, vos échanges avec le client et votre rapport du jour.'} />
       <Tabs value={tab} onChange={setTab} items={items} />
-      {!embedded && <div className="filters">
+      {!embedded && tab !== 'jour' && <div className="filters">
         {manager && !['equipe', 'clients', 'toute'].includes(tab) && <select className="select" value={user} onChange={(e) => setUser(e.target.value)} aria-label="Collaborateur"><option value="">Toute l’équipe</option>{people?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
         {!['equipe', 'clients', 'toute'].includes(tab) && <select className="select" value={client} onChange={(e) => setClient(e.target.value)} aria-label="Client"><option value="">Tous les clients</option>{clients.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
         {tab !== 'semaine' && <>
@@ -239,6 +240,7 @@ export default function Suivi() {
           <input className="input" type="date" value={range.to} min={range.from} onChange={(e) => e.target.value && setRange({ ...range, to: e.target.value })} aria-label="Au" />
         </>}
       </div>}
+      {tab === 'jour' && (manager ? <TeamDay onExport={(day) => download(`/journal/export${qs({ from: day, to: day, view: 'jour' })}`, `rapport-du-jour-${day}.csv`)} /> : <MyDay />)}
       {tab === 'toute' && manager && <PeopleView range={range} />}
       {tab === 'clients' && manager && <ClientsView range={range} onPick={(id) => { setClient(id); setTab('rapports'); }} />}
       {embedded && <div className="embedded">{tab === 'bilan' ? <Planning /> : tab === 'graphistes' ? <EquipeGd /> : <MonReporting />}</div>}

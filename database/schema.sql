@@ -31,6 +31,7 @@ CREATE TABLE users (
     'media_buyer',
     'developpeur',
     'recouvrement',
+    'finance',                   -- suivi des paiements clients et des commissions
     'client'
   ) NOT NULL,
   extra_roles VARCHAR(255) NULL,          -- rôles supplémentaires, séparés par des virgules
@@ -306,6 +307,7 @@ CREATE TABLE client_assignments (
   prospect_id INT NOT NULL,
   user_id INT NOT NULL,
   role VARCHAR(40) NOT NULL,
+  priority TINYINT NULL,                   -- priorité du client pour cette personne : 1 haute, 2 normale, 3 basse (vide : celle du client)
   assigned_by INT,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (prospect_id, user_id, role),
@@ -314,6 +316,21 @@ CREATE TABLE client_assignments (
 );
 
 -- ───────────── Tâches de production ─────────────
+CREATE TABLE commissions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  prospect_id INT NOT NULL,
+  user_id INT NOT NULL,
+  kind ENUM('pourcentage','fixe') NOT NULL,   -- % des paiements reçus à partir d'un mois, ou montant fixe pour un mois
+  value DECIMAL(12,2) NOT NULL,
+  month CHAR(7) NOT NULL,                     -- AAAA-MM
+  created_by INT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_commission (prospect_id, user_id, kind, month),
+  FOREIGN KEY (prospect_id) REFERENCES prospects(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+);
+
 CREATE TABLE tasks (
   id INT AUTO_INCREMENT PRIMARY KEY,
   prospect_id INT NOT NULL,
@@ -504,6 +521,20 @@ CREATE TABLE team_reports (
   INDEX (created_at), INDEX (user_id, created_at), INDEX (prospect_id),
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
   FOREIGN KEY (prospect_id) REFERENCES prospects(id) ON DELETE CASCADE,
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE SET NULL
+);
+
+CREATE TABLE daily_checks (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  report_id INT NOT NULL,                   -- rapport du jour (team_reports, kind = journee)
+  task_id INT NULL,                         -- vide : autre travail ajouté à la main
+  label VARCHAR(200) NOT NULL,
+  client_name VARCHAR(160) NULL,
+  done TINYINT(1) NOT NULL DEFAULT 0,
+  rendered TINYINT(1) NOT NULL DEFAULT 0,   -- rendue ou publiée dans le CRM ce jour-là
+  late TINYINT(1) NOT NULL DEFAULT 0,
+  note VARCHAR(500) NULL,
+  FOREIGN KEY (report_id) REFERENCES team_reports(id) ON DELETE CASCADE,
   FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE SET NULL
 );
 

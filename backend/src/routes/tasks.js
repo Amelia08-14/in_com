@@ -3,7 +3,7 @@
 const router = require('express').Router();
 const { q, one } = require('../db');
 const { allow, CC_STANDBY } = require('../auth');
-const { notify, notifyRole, ymd, wrap, HttpError } = require('../util');
+const { notify, notifyRole, ymd, wrap, HttpError, clientPriority } = require('../util');
 const { assertActive, syncPaused } = require('../suspension');
 const { cartStep, createServiceTask, checkDeliveryForProspect, fmt } = require('../flow');
 
@@ -177,15 +177,17 @@ router.get('/', wrap(async (req, res) => {
   if (client_id) { where.push('t.prospect_id=?'); params.push(client_id); }
   if (status) { where.push('t.status=?'); params.push(status); }
   if (type) { where.push('t.type=?'); params.push(type); }
+  // Chacun voit d'abord ses clients prioritaires ; les responsables gardent l'ordre des retards
+  const own = PROD_ROLES.includes(u.role) || u.role === 'charge_clientele';
   // Classement par défaut : modifications en retard, clients en retard sur quota, priorité client, deadline
   const rows = await q(
-    `SELECT t.*, p.name AS client_name, u.name AS assigned_name, (t.paused=0 AND t.due_date < CURDATE() AND t.status IN (?)) AS late,
+    `SELECT t.*, p.name AS client_name, ${clientPriority(own ? '?' : 't.assigned_to')} AS client_priority, u.name AS assigned_name, (t.paused=0 AND t.due_date < CURDATE() AND t.status IN (?)) AS late,
        (SELECT file_url FROM task_versions v WHERE v.task_id=t.id ORDER BY version DESC LIMIT 1) AS last_file,
        (SELECT MAX(version) FROM task_versions v WHERE v.task_id=t.id) AS version
      FROM tasks t JOIN prospects p ON p.id=t.prospect_id JOIN users u ON u.id=t.assigned_to
      WHERE ${where.join(' AND ')}
-     ORDER BY (t.part='modification' AND t.due_date<CURDATE()) DESC, (t.due_date<CURDATE()) DESC, t.priority ASC, t.due_date ASC, t.id
-     LIMIT 500`, [OPEN, ...params]);
+     ORDER BY ${own ? 'client_priority, ' : ''}(t.part='modification' AND t.due_date<CURDATE()) DESC, (t.due_date<CURDATE()) DESC, t.priority ASC, t.due_date ASC, t.id
+     LIMIT 500`, [...(own ? [u.id] : []), OPEN, ...params]);
   res.json(rows);
 }));
 
@@ -470,16 +472,36 @@ router.get('/quotas', wrap(async (req, res) => {
   const u = req.user;
   const params = [];
   let filter = '';
-  if (PROD_ROLES.includes(u.role)) { filter = 'AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=p.id AND ca.user_id=?)'; params.push(u.id); }
+  const own = PROD_ROLES.includes(u.role);
+  if (own) params.push(u.id);
+  if (own) { filter = 'AND EXISTS (SELECT 1 FROM client_assignments ca WHERE ca.prospect_id=p.id AND ca.user_id=?)'; params.push(u.id); }
   res.json(await q(
-    `SELECT p.id, p.name, p.priority, p.suspended_at, p.suspend_reason, o.name AS offer, o.posts_month, o.stories_month,
+    `SELECT p.id, p.name, ${own ? clientPriority('?') : 'p.priority'} AS priority, p.suspended_at, p.suspend_reason, o.name AS offer, o.posts_month, o.stories_month,
        (SELECT COUNT(*) FROM client_files f WHERE f.prospect_id=p.id) AS files_count,
        (SELECT MAX(d.contract_no) FROM dossiers d WHERE d.prospect_id=p.id) AS contract_no,
        (SELECT COUNT(*) FROM dossiers d WHERE d.prospect_id=p.id AND d.status<>'annule') AS running,
        (SELECT COUNT(*) FROM tasks t WHERE t.prospect_id=p.id AND t.type='conception' AND t.status IN ('validee','publiee','validation_client','validation_technique') AND DATE_FORMAT(t.due_date,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m')) AS posts_done,
        (SELECT COUNT(*) FROM tasks t WHERE t.prospect_id=p.id AND t.type='story' AND t.status IN ('validee','publiee','validation_client','validation_technique') AND DATE_FORMAT(t.due_date,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m')) AS stories_done,
        (SELECT GROUP_CONCAT(CONCAT(u.name,' (',ca.role,')') SEPARATOR ', ') FROM client_assignments ca JOIN users u ON u.id=ca.user_id WHERE ca.prospect_id=p.id) AS team
-     FROM prospects p LEFT JOIN offers o ON o.id=p.offer_id WHERE p.label='client' ${filter} ORDER BY p.priority, p.name`, params));
+     FROM prospects p LEFT JOIN offers o ON o.id=p.offer_id WHERE p.label='client' ${filter} ORDER BY priority, p.name`, params));
+}));
+
+// Priorité des clients pour chaque personne affectée : elle classe ses clients, ses tâches et son rapport du jour
+router.get('/priorities', allow('responsable_technique', 'responsable_communication'), wrap(async (req, res) => {
+  res.json(await q(
+    `SELECT u.id AS user_id, u.name, u.role, p.id AS prospect_id, p.name AS client_name, ${clientPriority('u.id')} AS priority
+     FROM client_assignments ca JOIN users u ON u.id=ca.user_id AND u.active=1 JOIN prospects p ON p.id=ca.prospect_id AND p.label='client'
+     WHERE ca.role<>'charge_clientele' GROUP BY u.id, p.id ORDER BY u.name, priority, p.name`));
+}));
+router.put('/priorities', allow('responsable_technique', 'responsable_communication'), wrap(async (req, res) => {
+  const { user_id, prospect_id } = req.body || {};
+  const priority = Number(req.body?.priority);
+  if (![1, 2, 3].includes(priority)) throw new HttpError(400, 'Choisissez haute, normale ou basse');
+  const cur = await one('SELECT MIN(ca.priority) AS priority, COUNT(*) n, MAX(p.name) AS name FROM client_assignments ca JOIN prospects p ON p.id=ca.prospect_id WHERE ca.user_id=? AND ca.prospect_id=?', [user_id || 0, prospect_id || 0]);
+  if (!cur.n) throw new HttpError(404, 'Ce client n’est pas affecté à cette personne');
+  await q('UPDATE client_assignments SET priority=? WHERE user_id=? AND prospect_id=?', [priority, user_id, prospect_id]);
+  if (priority === 1 && cur.priority !== 1) await notify(user_id, `${cur.name} est maintenant un client prioritaire pour vous : ses tâches passent en premier.`, '/dashboard/taches');
+  res.json({ ok: true });
 }));
 
 // Responsable technique : attribuer un client à un GD

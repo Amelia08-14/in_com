@@ -17,6 +17,7 @@ const I = {
   team: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6',
   inbox: 'M3 13l3-8h12l3 8v6H3zM3 13h5l1 3h6l1-3h5',
   mail: 'M3 6h18v12H3zM3 7l9 6 9-6',
+  money: 'M3 6h18v12H3zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM6 9v.01M18 15v.01',
   play: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM10 8.5v7l6-3.5z',
 };
 
@@ -41,15 +42,16 @@ const planning: NavItem = { href: '/dashboard/planning', label: 'Agenda & bilan'
 const rapports: NavItem = { href: '/dashboard/suivi', label: 'Rapports', icon: I.report };
 const ventes: NavItem = { href: '/dashboard/ventes', label: 'Ventes', icon: I.cart };
 const emailing: NavItem = { href: '/dashboard/emailing', label: 'Emailing', icon: I.mail };
+const finance: NavItem = { href: '/dashboard/finance', label: 'Finance', icon: I.money };
 const myTasks: NavItem = { ...tasks, label: 'Mes tâches' };
 const myClients: NavItem = { ...clients, label: 'Mes clients' };
 
 export const NAV: Record<string, NavItem[]> = {
-  admin: [dash, rapports, dossiers, clients, tasks, validation, univers, reporting, deals, cal, ventes, emailing, sav, team, usersNav, site],
+  admin: [dash, rapports, finance, dossiers, clients, tasks, validation, univers, reporting, deals, cal, ventes, emailing, sav, team, usersNav, site],
   responsable_commercial: [dash, univers, reporting, deals, cal, ventes, emailing, dossiers, planning, sav, team],
   commercial_sedentaire: [dash, univers, reporting, deals, cal, ventes, planning, sav, team],
   commercial_terrain: [dash, univers, reporting, deals, cal, { ...ventes, label: 'Paniers et devis' }, planning, team],
-  responsable_communication: [dash, rapports, univers, dossiers, clients, tasks, validation, { ...ventes, label: 'Devis' }, emailing, sav, team, usersNav],
+  responsable_communication: [dash, rapports, univers, dossiers, finance, clients, tasks, validation, { ...ventes, label: 'Devis' }, emailing, sav, team, usersNav],
   responsable_technique: [dash, rapports, validation, tasks, dossiers, clients, sav, team],
   charge_clientele: [dash, rapports, dossiers, validation, clients, sav, team],
   graphiste: [dash, myTasks, { ...validation, label: 'Suivi validation' }, rapports, myDossiers, myClients, team],
@@ -58,6 +60,7 @@ export const NAV: Record<string, NavItem[]> = {
   media_buyer: [dash, myTasks, rapports, myDossiers, myClients, team],
   community_manager: [dash, { ...validation, label: 'À valider et publier' }, rapports, dossiers, myClients, team],
   recouvrement: [dash, { ...dossiers, label: 'Dossiers à encaisser' }, { ...ventes, label: 'Commandes client' }, planning, sav, team],
+  finance: [dash, { ...finance, label: 'Clients et commissions' }, team],
 };
 
 // Espace client (/espace-client) : séparé du CRM de l'équipe

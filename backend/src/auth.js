@@ -16,6 +16,7 @@ const ROLES = {
   media_buyer: 'Media buyer',
   developpeur: 'Développeur (IN DEV)',
   recouvrement: 'Recouvrement',
+  finance: 'Finance',
   client: 'Client',
 };
 

@@ -64,4 +64,7 @@ function limit(max, windowMs) {
   };
 }
 
-module.exports = { notify, notifyRole, ymd, isWorkday, remainingWorkdays, wrap, HttpError, limit };
+// Priorité d'un client (alias p) pour une personne : la sienne si un responsable l'a fixée, sinon celle du client
+const clientPriority = (who) => `COALESCE((SELECT MIN(cp.priority) FROM client_assignments cp WHERE cp.prospect_id=p.id AND cp.user_id=${who}), p.priority, 2)`;
+
+module.exports = { clientPriority, notify, notifyRole, ymd, isWorkday, remainingWorkdays, wrap, HttpError, limit };
