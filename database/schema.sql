@@ -109,6 +109,9 @@ CREATE TABLE prospects (
   documents_url VARCHAR(500),
   drive_url VARCHAR(500) NULL,             -- dossier Drive partagé avec le client pour ses références
   priority TINYINT NOT NULL DEFAULT 2,     -- 1 haute, 2 normale, 3 basse
+  brand_primary CHAR(7) NULL,              -- charte du client : couleur principale (#rrggbb), vide = charte IN COM
+  brand_accent CHAR(7) NULL,               -- couleur secondaire
+  brand_tagline VARCHAR(160) NULL,         -- signature de la marque
   client_user_id INT NULL,                 -- compte client dans le CRM
   created_by INT,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -261,6 +264,9 @@ CREATE TABLE editorial_calendars (
   dossier_id INT NOT NULL,
   prospect_id INT NOT NULL,
   month CHAR(7) NOT NULL,                   -- AAAA-MM
+  share_token CHAR(32) NULL UNIQUE,         -- lien de la présentation interactive (/calendrier/…)
+  intro TEXT NULL,                          -- texte d'ouverture de la présentation
+  week_notes TEXT NULL,                     -- fil conducteur des 4 semaines (tableau JSON)
   status VARCHAR(12) NOT NULL DEFAULT 'brouillon',   -- brouillon, a_valider, modifier, valide
   note VARCHAR(500) NULL,                   -- remarque du client quand il demande une modification
   created_by INT NULL,
@@ -283,6 +289,10 @@ CREATE TABLE editorial_items (
   type VARCHAR(12) NOT NULL DEFAULT 'conception',     -- conception (post), story, reel, photo, video
   theme VARCHAR(200) NULL,
   brief TEXT NULL,
+  caption TEXT NULL,                        -- légende prête à publier
+  pillar VARCHAR(80) NULL,                  -- pilier éditorial
+  goal VARCHAR(80) NULL,                    -- objectif de communication
+  cta VARCHAR(160) NULL,                    -- appel à l'action
   publish_date DATE NULL,
   task_id INT NULL,                         -- tâche créée à la validation
   sort INT NOT NULL DEFAULT 0,

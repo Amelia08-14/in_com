@@ -96,7 +96,7 @@ export default function TaskModal({ id, onClose, onDone }: { id: number; onClose
       <NextStep step={taskStep(t, me)} />
       <dl className="kv">
         <dt>Client</dt><dd>{t.client?.name} · formule {t.client?.offer || '—'}</dd>
-        <dt>Brief</dt><dd>{t.brief || '—'}</dd>
+        <dt>Brief</dt><dd style={{ whiteSpace: 'pre-line' }}>{t.brief || '—'}</dd>
         {t.last_note && <><dt>Dernière note</dt><dd><div className="notice">{t.last_note}</div></dd></>}
         {last && <><dt>Version actuelle</dt><dd>
           {fix?.version === last.version ? (

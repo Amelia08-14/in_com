@@ -4,6 +4,9 @@
 //    quand le client a donné son accord par téléphone ou WhatsApp).
 // 3. À la validation, chaque contenu devient une tâche pour le graphiste (ou le photographe), avec l'échéance de sa semaine.
 const router = require('express').Router();
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { q, one } = require('../db');
 const { PRODUCTION, CC_STANDBY } = require('../auth');
 const { notify, notifyRole, ymd, isWorkday, wrap, HttpError } = require('../util');
@@ -36,7 +39,7 @@ function dueDate(month, week, publishDate) {
 
 async function getCalendar(id) {
   const c = await one(
-    `SELECT c.*, p.name AS client_name, p.client_user_id, d.title AS dossier_title FROM editorial_calendars c
+    `SELECT c.*, p.name AS client_name, p.client_user_id, p.brand_primary, p.brand_accent, p.brand_tagline, d.title AS dossier_title FROM editorial_calendars c
      JOIN prospects p ON p.id=c.prospect_id JOIN dossiers d ON d.id=c.dossier_id WHERE c.id=?`, [id]);
   if (!c) throw new HttpError(404, 'Calendrier introuvable');
   return c;
@@ -57,12 +60,19 @@ async function canAdjust(user, prospectId) {
   return (EDITORS.includes(user.role) || PRODUCTION.includes(user.role)) && (await canSee(user, prospectId));
 }
 
+const weekNotes = (v) => { let a = []; try { a = JSON.parse(v || '[]'); } catch { /* texte illisible : ignoré */ } return [0, 1, 2, 3].map((k) => String(a?.[k] || '')); };
+
 async function withItems(c) {
   const items = await q(
     `SELECT i.*, t.status AS task_status, u.name AS assigned_name FROM editorial_items i
      LEFT JOIN tasks t ON t.id=i.task_id LEFT JOIN users u ON u.id=t.assigned_to
      WHERE i.calendar_id=? ORDER BY i.week, i.sort, i.id`, [c.id]);
-  return { ...c, items, weeks: [1, 2, 3, 4].map((w) => weekRange(c.month, w)) };
+  // Lien de la présentation interactive : créé à la première lecture, il ne change plus
+  if (!c.share_token) {
+    await q('UPDATE editorial_calendars SET share_token=?, updated_at=updated_at WHERE id=? AND share_token IS NULL', [crypto.randomBytes(16).toString('hex'), c.id]);
+    c.share_token = (await one('SELECT share_token FROM editorial_calendars WHERE id=?', [c.id])).share_token;
+  }
+  return { ...c, week_notes: weekNotes(c.week_notes), items, weeks: [1, 2, 3, 4].map((w) => weekRange(c.month, w)) };
 }
 
 // Calendriers d'un dossier (le client : ceux qui lui ont été envoyés)
@@ -71,7 +81,8 @@ router.get('/', wrap(async (req, res) => {
   if (!d) throw new HttpError(404, 'Dossier introuvable');
   if (!(await canSee(req.user, d.prospect_id))) throw new HttpError(403, 'Accès refusé');
   const rows = await q(
-    `SELECT * FROM editorial_calendars WHERE dossier_id=? ${req.user.role === 'client' ? "AND status<>'brouillon'" : ''} ORDER BY month DESC`, [d.id]);
+    `SELECT c.*, p.brand_primary, p.brand_accent, p.brand_tagline FROM editorial_calendars c JOIN prospects p ON p.id=c.prospect_id
+     WHERE c.dossier_id=? ${req.user.role === 'client' ? "AND c.status<>'brouillon'" : ''} ORDER BY c.month DESC`, [d.id]);
   res.json(await Promise.all(rows.map(withItems)));
 }));
 
@@ -110,8 +121,15 @@ const cleanItem = (it, month) => ({
   type: TYPES[it.type] ? it.type : 'conception',
   theme: String(it.theme || '').slice(0, 200) || null,
   brief: String(it.brief || '').slice(0, 4000) || null,
+  caption: String(it.caption || '').trim().slice(0, 4000) || null,
+  pillar: String(it.pillar || '').trim().slice(0, 80) || null,
+  goal: String(it.goal || '').trim().slice(0, 80) || null,
+  cta: String(it.cta || '').trim().slice(0, 160) || null,
   publish_date: /^\d{4}-\d{2}-\d{2}$/.test(it.publish_date || '') && String(it.publish_date).startsWith(month) ? it.publish_date : null,
 });
+// Consigne de la tâche : la consigne, la légende à publier, l'appel à l'action et la date
+const taskBrief = (it) => [it.brief, it.caption && `Légende :\n${it.caption}`, it.cta && `Appel à l’action : ${it.cta}`,
+  it.publish_date && `Publication prévue le ${it.publish_date.split('-').reverse().join('/')}`].filter(Boolean).join('\n') || null;
 router.put('/:id', wrap(async (req, res) => {
   const c = await getCalendar(req.params.id);
   await assertActive(c.prospect_id, c.dossier_id);
@@ -128,8 +146,8 @@ router.put('/:id', wrap(async (req, res) => {
     await q('DELETE FROM editorial_items WHERE calendar_id=?', [c.id]);
     let sort = 0;
     for (const it of items) {
-      await q('INSERT INTO editorial_items (calendar_id, week, type, theme, brief, publish_date, sort) VALUES (?,?,?,?,?,?,?)',
-        [c.id, it.week, it.type, it.theme, it.brief, it.publish_date, sort++]);
+      await q('INSERT INTO editorial_items (calendar_id, week, type, theme, brief, caption, pillar, goal, cta, publish_date, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        [c.id, it.week, it.type, it.theme, it.brief, it.caption, it.pillar, it.goal, it.cta, it.publish_date, sort++]);
     }
     await journal(`contenus enregistrés (${items.length})`);
     return res.json(await withItems(await getCalendar(c.id)));
@@ -154,11 +172,11 @@ router.put('/:id', wrap(async (req, res) => {
   for (const it of items) {
     const old = it.id && before.find((o) => o.id === it.id);
     if (old) {
-      const changed = old.week !== it.week || old.type !== it.type || (old.theme || null) !== it.theme || (old.brief || null) !== it.brief || (old.publish_date || null) !== it.publish_date;
-      await q('UPDATE editorial_items SET week=?, type=?, theme=?, brief=?, publish_date=?, sort=? WHERE id=?', [it.week, it.type, it.theme, it.brief, it.publish_date, sort++, it.id]);
+      const changed = old.week !== it.week || old.type !== it.type || (old.theme || null) !== it.theme || (old.brief || null) !== it.brief || (old.caption || null) !== it.caption || (old.pillar || null) !== it.pillar || (old.goal || null) !== it.goal || (old.cta || null) !== it.cta || (old.publish_date || null) !== it.publish_date;
+      await q('UPDATE editorial_items SET week=?, type=?, theme=?, brief=?, caption=?, pillar=?, goal=?, cta=?, publish_date=?, sort=? WHERE id=?', [it.week, it.type, it.theme, it.brief, it.caption, it.pillar, it.goal, it.cta, it.publish_date, sort++, it.id]);
       // La tâche suit le contenu tant qu'elle n'est pas rendue (pas d'échéance ni de consigne changée sous les pieds d'une validation)
       if (changed && old.task_id && OPEN.includes(old.task_status)) {
-        const brief = [it.brief, it.publish_date && `Publication prévue le ${it.publish_date.split('-').reverse().join('/')}`].filter(Boolean).join('\n') || null;
+        const brief = taskBrief(it);
         await q('UPDATE tasks SET type=?, theme=?, brief=?, due_date=? WHERE id=?',
           [it.type, `${it.theme || TYPES[it.type]} · S${it.week} — ${p.name}`.slice(0, 200), brief, dueDate(c.month, it.week, it.publish_date), old.task_id]);
         await q("INSERT INTO task_history (task_id, user_id, action, status, note) VALUES (?,?, 'modification_calendrier', ?, 'Contenu modifié dans le calendrier éditorial')", [old.task_id, req.user.id, old.task_status]);
@@ -167,8 +185,8 @@ router.put('/:id', wrap(async (req, res) => {
       if (changed) report.updated++;
     } else {
       // Ajouté : sa tâche est créée tout de suite (createTasks prend les contenus sans tâche)
-      await q('INSERT INTO editorial_items (calendar_id, week, type, theme, brief, publish_date, sort) VALUES (?,?,?,?,?,?,?)',
-        [c.id, it.week, it.type, it.theme, it.brief, it.publish_date, sort++]);
+      await q('INSERT INTO editorial_items (calendar_id, week, type, theme, brief, caption, pillar, goal, cta, publish_date, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        [c.id, it.week, it.type, it.theme, it.brief, it.caption, it.pillar, it.goal, it.cta, it.publish_date, sort++]);
       report.added++;
     }
   }
@@ -181,6 +199,24 @@ router.put('/:id', wrap(async (req, res) => {
   if (parts.length) await journal(parts.join(', '));
   if (parts.length) await logDossier(c.dossier_id, req.user.id, 'creation_en_cours', `Calendrier de ${label} modifié après validation : ${parts.join(', ')}`);
   res.json({ ...(await withItems(await getCalendar(c.id))), report });
+}));
+
+// Présentation interactive : charte du client (couleurs, signature) et textes du mois
+router.put('/:id/presentation', wrap(async (req, res) => {
+  const c = await getCalendar(req.params.id);
+  if (!(await canAdjust(req.user, c.prospect_id))) throw new HttpError(403, 'Accès refusé');
+  const color = (v) => {
+    if (!v) return null;
+    if (!/^#[0-9a-f]{6}$/i.test(v)) throw new HttpError(400, 'Couleur invalide : utilisez un code comme #5a2440');
+    return v.toLowerCase();
+  };
+  const b = req.body || {};
+  const primary = color(b.brand_primary);
+  await q('UPDATE prospects SET brand_primary=?, brand_accent=?, brand_tagline=? WHERE id=?',
+    [primary, primary ? color(b.brand_accent) : null, String(b.brand_tagline || '').trim().slice(0, 160) || null, c.prospect_id]);
+  const notes = [0, 1, 2, 3].map((k) => String(b.week_notes?.[k] || '').trim().slice(0, 200));
+  await q('UPDATE editorial_calendars SET intro=?, week_notes=? WHERE id=?', [String(b.intro || '').trim().slice(0, 1500) || null, JSON.stringify(notes), c.id]);
+  res.json({ ok: true });
 }));
 
 // Envoi au client pour validation
@@ -252,7 +288,7 @@ async function createTasks(c, user) {
     const assignee = ['photo', 'video'].includes(it.type) ? (who.photographe || who.graphiste) : who.graphiste;
     const [from] = weekRange(c.month, it.week);
     const theme = `${it.theme || TYPES[it.type]} · S${it.week} — ${p.name}`.slice(0, 200);
-    const brief = [it.brief, it.publish_date && `Publication prévue le ${it.publish_date.split('-').reverse().join('/')}`].filter(Boolean).join('\n') || null;
+    const brief = taskBrief(it);
     const r = await q(
       `INSERT INTO tasks (prospect_id, dossier_id, assigned_to, type, part, theme, brief, priority, due_date, status)
        VALUES (?,?,?,?, 'creation', ?, ?, ?, ?, 'a_faire')`,
@@ -295,7 +331,46 @@ async function remindCalendars() {
   }
 }
 
+// ───────── Présentation publique (lien secret, sans connexion, lecture seule) ─────────
+const pub = require('express').Router();
+const UPLOADS = path.resolve(process.env.UPLOAD_DIR || path.join(__dirname, '../../uploads'));
+const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml'];
+const STEP = { a_faire: 'À produire', en_cours: 'En création', modification_demandee: 'En création', validation_technique: 'En création', validation_client: 'À valider', validee: 'Validé', publiee: 'Publié' };
+async function shared(token) {
+  const c = /^[0-9a-f]{32}$/.test(token) && await one(
+    `SELECT c.*, p.name AS client_name, p.client_user_id, p.brand_primary, p.brand_accent, p.brand_tagline, o.networks FROM editorial_calendars c
+     JOIN prospects p ON p.id=c.prospect_id JOIN dossiers d ON d.id=c.dossier_id LEFT JOIN offers o ON o.id=d.offer_id WHERE c.share_token=?`, [token]);
+  if (!c) throw new HttpError(404, 'Ce calendrier est introuvable : demandez un nouveau lien à votre interlocuteur');
+  return c;
+}
+// Logo du client : la dernière image déposée dans ses documents, catégorie « Logo »
+const logoOf = (prospectId) => one("SELECT id, mime, path FROM client_files WHERE prospect_id=? AND category='logo' AND mime IN (?) ORDER BY (mime='image/jpeg'), id DESC LIMIT 1", [prospectId, LOGO_TYPES]);
+pub.get('/:token', wrap(async (req, res) => {
+  const c = await shared(req.params.token);
+  const logo = await logoOf(c.prospect_id);
+  const items = await q('SELECT i.id, i.week, i.type, i.theme, i.brief, i.caption, i.pillar, i.goal, i.cta, i.publish_date, t.status AS task_status FROM editorial_items i LEFT JOIN tasks t ON t.id=i.task_id WHERE i.calendar_id=? ORDER BY i.week, i.publish_date IS NULL, i.publish_date, i.sort, i.id', [c.id]);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    client_name: c.client_name, month: c.month, status: c.status, intro: c.intro, week_notes: weekNotes(c.week_notes), networks: c.networks,
+    primary: c.brand_primary, accent: c.brand_accent, tagline: c.brand_tagline, logo: logo?.id || null, account: !!c.client_user_id,
+    weeks: [1, 2, 3, 4].map((w) => weekRange(c.month, w)),
+    items: items.map(({ task_status: st, ...i }) => ({ ...i, step: STEP[st] || 'À produire' })),
+  });
+}));
+pub.get('/:token/logo', wrap(async (req, res) => {
+  const f = await logoOf((await shared(req.params.token)).prospect_id);
+  const full = f && path.join(UPLOADS, f.path);
+  if (!full || !full.startsWith(UPLOADS) || !fs.existsSync(full)) throw new HttpError(404, 'Logo absent');
+  res.setHeader('Content-Type', f.mime);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  // Un SVG ne peut lancer aucun script, même ouvert directement
+  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox");
+  res.setHeader('Cache-Control', 'private, max-age=300');
+  fs.createReadStream(full).pipe(res);
+}));
+
 module.exports = router;
+module.exports.pub = pub;
 module.exports.remindCalendars = remindCalendars;
 module.exports.monthLabel = monthLabel;
 module.exports.weekRange = weekRange;

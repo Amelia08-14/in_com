@@ -939,3 +939,15 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
   .team-note { grid-column: 2; }
   .team-note:empty { display: none; }
 }
+
+/* Calendrier éditorial : légende et détails d'un contenu, charte de la présentation */
+.editorial-more summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--blue); padding: 2px 0; }
+.editorial-more[open] { display: grid; gap: 6px; }
+.editorial-more .input, .editorial-more .textarea { width: 100%; margin-top: 6px; }
+.brand-seg { justify-self: start; }
+.brand-color { display: flex; gap: 8px; }
+.brand-color input[type=color] { width: 46px; height: 40px; padding: 2px; border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; flex: none; }
+.brand-preview { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; border: 1px solid; border-radius: 10px; padding: 14px 16px; }
+.brand-preview b { font-family: var(--font-slab); font-weight: 500; font-size: 18px; }
+.brand-preview i { font-style: normal; color: #fff; border-radius: 6px; padding: 6px 12px; font-size: 13px; }
+.brand-preview em { width: 40px; height: 6px; border-radius: 6px; }

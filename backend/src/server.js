@@ -19,6 +19,7 @@ const carts = require('./routes/carts');
 app.use('/api', carts.pub); // panier public + suivi (avant core, qui exige l'auth ensuite)
 const emailing = require('./routes/emailing');
 app.use('/api/emailing', emailing.pub); // désinscription, sans connexion (avant core, qui exige l'auth ensuite)
+app.use('/api/public/editorial', require('./routes/editorial').pub); // présentation du calendrier par lien (avant core)
 app.use('/api', require('./routes/core')); // public + auth + users + dashboard (applique auth après les routes publiques)
 app.use('/api', auth, require('./routes/commercial'));
 app.use('/api/dossiers', auth, require('./routes/dossiers'));
