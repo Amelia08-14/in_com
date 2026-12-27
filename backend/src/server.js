@@ -33,6 +33,7 @@ app.use('/api/journal', auth, require('./routes/journal'));
 app.use('/api/finance', auth, require('./routes/finance').router);
 app.use('/api/pilotage', auth, require('./routes/pilotage'));
 app.use('/api/emailing', auth, emailing.crm);
+app.use('/api', auth, require('./routes/equipe')); // discussion interne et avis sur le CRM
 
 app.use((req, res) => res.status(404).json({ error: 'Route inconnue' }));
 // eslint-disable-next-line no-unused-vars

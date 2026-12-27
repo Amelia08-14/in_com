@@ -18,6 +18,8 @@ const I = {
   inbox: 'M3 13l3-8h12l3 8v6H3zM3 13h5l1 3h6l1-3h5',
   mail: 'M3 6h18v12H3zM3 7l9 6 9-6',
   money: 'M3 6h18v12H3zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM6 9v.01M18 15v.01',
+  chat: 'M3 5h13v9H8l-3 3v-3H3zM19 9h2v9h-2v3l-3-3h-6',
+  star: 'M12 3l2.8 5.8 6.2.9-4.5 4.4 1.1 6.3L12 17.4l-5.6 3 1.1-6.3L3 9.7l6.2-.9z',
   play: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM10 8.5v7l6-3.5z',
 };
 
@@ -46,19 +48,24 @@ const finance: NavItem = { href: '/dashboard/finance', label: 'Finance', icon: I
 const myTasks: NavItem = { ...tasks, label: 'Mes tâches' };
 const myClients: NavItem = { ...clients, label: 'Mes clients' };
 
+// Équipe communication : discussion interne et avis sur le CRM
+const chat: NavItem = { href: '/dashboard/discussion', label: 'Discussion', icon: I.chat };
+const avis: NavItem = { href: '/dashboard/avis', label: 'Avis sur le CRM', icon: I.star };
+export const COMM_TEAM = ['admin', 'responsable_communication', 'responsable_technique', 'charge_clientele', 'graphiste', 'community_manager', 'photographe', 'media_buyer', 'developpeur'];
+
 export const NAV: Record<string, NavItem[]> = {
-  admin: [dash, rapports, finance, dossiers, clients, tasks, validation, univers, reporting, deals, cal, ventes, emailing, sav, team, usersNav, site],
+  admin: [dash, rapports, finance, dossiers, clients, tasks, validation, univers, reporting, deals, cal, ventes, emailing, sav, team, usersNav, site, chat, avis],
   responsable_commercial: [dash, univers, reporting, deals, cal, ventes, emailing, dossiers, planning, sav, team],
   commercial_sedentaire: [dash, univers, reporting, deals, cal, ventes, planning, sav, team],
   commercial_terrain: [dash, univers, reporting, deals, cal, { ...ventes, label: 'Paniers et devis' }, planning, team],
-  responsable_communication: [dash, rapports, univers, dossiers, finance, clients, tasks, validation, { ...ventes, label: 'Devis' }, emailing, sav, team, usersNav],
-  responsable_technique: [dash, rapports, validation, tasks, dossiers, clients, sav, team],
-  charge_clientele: [dash, rapports, dossiers, validation, clients, sav, team],
-  graphiste: [dash, myTasks, { ...validation, label: 'Suivi validation' }, rapports, myDossiers, myClients, team],
-  photographe: [dash, myTasks, rapports, myDossiers, myClients, team],
-  developpeur: [dash, myTasks, rapports, myDossiers, myClients, sav, team],
-  media_buyer: [dash, myTasks, rapports, myDossiers, myClients, team],
-  community_manager: [dash, { ...validation, label: 'À valider et publier' }, rapports, dossiers, myClients, team],
+  responsable_communication: [dash, rapports, univers, dossiers, finance, clients, tasks, validation, { ...ventes, label: 'Devis' }, emailing, sav, team, usersNav, chat, avis],
+  responsable_technique: [dash, rapports, validation, tasks, dossiers, clients, sav, team, chat, avis],
+  charge_clientele: [dash, rapports, dossiers, validation, clients, sav, team, chat, avis],
+  graphiste: [dash, myTasks, { ...validation, label: 'Suivi validation' }, rapports, myDossiers, myClients, team, chat, avis],
+  photographe: [dash, myTasks, rapports, myDossiers, myClients, team, chat, avis],
+  developpeur: [dash, myTasks, rapports, myDossiers, myClients, sav, team, chat, avis],
+  media_buyer: [dash, myTasks, rapports, myDossiers, myClients, team, chat, avis],
+  community_manager: [dash, { ...validation, label: 'À valider et publier' }, rapports, dossiers, myClients, team, chat, avis],
   recouvrement: [dash, { ...dossiers, label: 'Dossiers à encaisser' }, { ...ventes, label: 'Commandes client' }, planning, sav, team],
   finance: [dash, { ...finance, label: 'Clients et commissions' }, team],
 };

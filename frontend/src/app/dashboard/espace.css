@@ -972,3 +972,79 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
 .req-quotas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .req-quotas .req-qty input { width: 72px; height: 36px; text-align: center; padding: 0 4px; }
 @media (max-width: 640px) { .req-quotas { grid-template-columns: 1fr; } .req-quotas .field { display: flex; align-items: center; justify-content: space-between; } }
+
+/* Discussion interne */
+.bell > a { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line-strong); background: #fff; color: inherit; display: grid; place-items: center; }
+.bell-chat { margin-left: auto; margin-right: 10px; }
+.bell-chat + .bell { margin-left: 0; }
+.chat-title { margin: 0 0 14px; font-size: 26px; }
+.chat { display: grid; grid-template-columns: 300px minmax(0, 1fr); height: calc(100dvh - 176px); min-height: 380px; background: #fff; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.chat-list { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.chat-list > .input { margin: 12px; width: auto; flex: none; }
+.chat-list > div { overflow-y: auto; padding: 0 8px 8px; }
+.chat-list button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; background: none; font: inherit; padding: 10px; border-radius: 10px; cursor: pointer; }
+.chat-list button:hover { background: var(--info-soft); }
+.chat-list button.on { background: var(--info-soft); }
+.chat-av { flex: none; width: 38px; height: 38px; border-radius: 50%; background: var(--info-soft); color: var(--navy); display: grid; place-items: center; font-size: 13px; font-weight: 600; }
+.chat-list button.on .chat-av { background: #fff; }
+.chat-list .chat-av.all, .chat-list button.on .chat-av.all { background: var(--navy); color: #fff; }
+.chat-who { min-width: 0; flex: 1; }
+.chat-who b, .chat-who small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-who b { font-size: 14.5px; }
+.chat-who small, .chat-main header small, .chat-hint { color: var(--muted); font-size: 13px; }
+.chat-n { flex: none; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--navy); color: #fff; font-size: 12px; font-weight: 600; display: grid; place-items: center; }
+.chat-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.chat-main header { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-bottom: 1px solid var(--line); }
+.chat-main header b, .chat-main header small { display: block; }
+.chat-back { display: none; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line-strong); background: #fff; font-size: 18px; cursor: pointer; flex: none; }
+.chat-msgs { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; overscroll-behavior: contain; }
+.chat-msgs > .btn { align-self: center; flex: none; }
+.chat-hint { margin: auto; padding: 16px; text-align: center; }
+.chat-row { display: flex; flex-direction: column; }
+.chat-day { align-self: center; margin: 8px 0; color: var(--muted); font-size: 12.5px; }
+.chat-msg { align-self: flex-start; max-width: min(78%, 620px); }
+.chat-msg.mine { align-self: flex-end; text-align: right; }
+.chat-msg > b { display: block; font-size: 13px; margin: 6px 0 4px; }
+.chat-msg > b span { font-weight: 400; color: var(--muted); }
+.chat-msg p { margin: 0; padding: 9px 13px; border-radius: 14px; background: #EEF1F7; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14.5px; line-height: 1.45; display: inline-block; }
+.chat-msg.mine p { background: var(--navy); color: #fff; }
+.chat-msg p.gone { background: none; border: 1px dashed var(--line-strong); color: var(--muted); }
+.chat-msg p a { color: inherit; text-decoration: underline; }
+.chat-msg small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.chat-msg small button { border: 0; background: none; font: inherit; color: var(--muted); text-decoration: underline; cursor: pointer; padding: 2px 0 2px 8px; }
+.chat-main form { display: flex; align-items: flex-end; gap: 10px; padding: 12px; border-top: 1px solid var(--line); }
+.chat-main form textarea { flex: 1; min-width: 0; min-height: 44px; max-height: 160px; resize: none; field-sizing: content; }
+.chat-main form .btn { height: 44px; flex: none; }
+@media (max-width: 860px) {
+  .chat { grid-template-columns: minmax(0, 1fr); height: calc(100dvh - 150px); }
+  .chat.has-conv .chat-list, .chat:not(.has-conv) .chat-main { display: none; }
+  .chat-list { border-right: 0; }
+  .chat-back { display: block; }
+  .chat-main header { padding: 10px 12px; }
+  .chat-msgs { padding: 12px; }
+  .chat-msg { max-width: 88%; }
+  .chat-main form textarea { font-size: 16px; }
+}
+
+/* Avis sur le CRM */
+.fb-new { display: grid; gap: 16px; padding: 20px; margin-bottom: 20px; }
+.fb-new h2 { margin: 0; font-size: 18px; }
+.fb-kinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.fb-kinds button { border: 1px solid var(--line-strong); background: #fff; border-radius: 12px; padding: 10px 12px; text-align: left; font: inherit; cursor: pointer; }
+.fb-kinds button.on, .fb-rate button.on { border-color: var(--navy); background: var(--info-soft); }
+.fb-kinds b, .fb-kinds small { display: block; font-size: 14px; }
+.fb-kinds small, .fb-rate small, .fb-send small, .fb-item > small { color: var(--muted); font-size: 12.5px; }
+.fb-rate { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fb-rate button { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line-strong); background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.fb-send { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.fb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.fb-list .fb-item { margin: 0; }
+.fb-item { padding: 16px 18px; display: grid; gap: 8px; justify-items: start; }
+.fb-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; width: 100%; }
+.fb-top > span:nth-child(2) { color: var(--muted); font-size: 13.5px; }
+.fb-top .badge { margin-left: auto; }
+.fb-item p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fb-reply { width: 100%; background: var(--info-soft); border-radius: 10px; padding: 10px 14px; font-size: 14px; }
+.fb-edit { width: 100%; display: grid; gap: 10px; }
+.fb-edit > div { display: flex; gap: 8px; }
+@media (max-width: 640px) { .fb-kinds { grid-template-columns: 1fr 1fr; } }

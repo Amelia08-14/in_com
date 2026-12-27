@@ -10,7 +10,7 @@ import Logo from '@/components/Logo';
 import { ToastProvider } from '@/components/ui';
 import { UserCtx } from '@/lib/me';
 import { api, fmtDate, getToken, getUser, logout, setSession, User, CLIENT_HOME, TEAM_HOME } from '@/lib/api';
-import { CLIENT_NAV, NAV, clientLink } from '@/lib/nav';
+import { CLIENT_NAV, COMM_TEAM, NAV, clientLink } from '@/lib/nav';
 import { ROLE_LABELS } from '@/lib/labels';
 import { PROFILE_EVENT } from '@/components/ProfilePage';
 import '@/app/dashboard/espace.css';
@@ -40,6 +40,27 @@ function Bell({ space }: { space: Space }) {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+// Discussion de l'équipe communication : messages non lus, visibles sur toutes les pages
+function ChatButton() {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const load = () => { if (!document.hidden) api('/chat/unread').then((r) => setN(r.n)).catch(() => {}); };
+    load();
+    const t = setInterval(load, 15000);
+    window.addEventListener('incom-chat', load);
+    document.addEventListener('visibilitychange', load);
+    return () => { clearInterval(t); window.removeEventListener('incom-chat', load); document.removeEventListener('visibilitychange', load); };
+  }, []);
+  return (
+    <div className="bell bell-chat">
+      <Link href={`${TEAM_HOME}/discussion`} aria-label={n ? `Discussion, ${n} message${n > 1 ? 's' : ''} non lu${n > 1 ? 's' : ''}` : 'Discussion'}>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 5h16v11H9l-5 4z" /></svg>
+      </Link>
+      {n > 0 && <span className="dot">{n > 99 ? '99+' : n}</span>}
     </div>
   );
 }
@@ -179,6 +200,7 @@ export default function AppShell({ space, children }: { space: Space; children: 
               </button>
               <Link href={home} className="topbar-logo" aria-label="Accueil"><Logo light={false} compact /></Link>
               <span className="date">{today}</span>
+              {space === 'team' && [me.role, ...(me.roles || [])].some((r) => COMM_TEAM.includes(r)) && <ChatButton />}
               <Bell space={space} />
             </div>
             <div className="content">

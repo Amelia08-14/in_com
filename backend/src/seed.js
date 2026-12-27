@@ -60,7 +60,7 @@ const dt = (d) => `${ymd(d)} ${String(d.getHours()).padStart(2, '0')}:00:00`;
 
 (async () => {
   await q('SET FOREIGN_KEY_CHECKS=0');
-  for (const t of ['cart_events', 'cart_items', 'carts', 'notifications', 'contact_requests', 'orders', 'services', 'tickets', 'task_history', 'task_versions', 'tasks', 'client_assignments', 'dossier_history', 'dossiers', 'deal_history', 'deals', 'reports', 'prospects', 'offers', 'user_sectors', 'sectors', 'users']) {
+  for (const t of ['chat_messages', 'chat_reads', 'crm_feedback', 'cart_events', 'cart_items', 'carts', 'notifications', 'contact_requests', 'orders', 'services', 'tickets', 'task_history', 'task_versions', 'tasks', 'client_assignments', 'dossier_history', 'dossiers', 'deal_history', 'deals', 'reports', 'prospects', 'offers', 'user_sectors', 'sectors', 'users']) {
     await q(`TRUNCATE TABLE ${t}`);
   }
   await q('SET FOREIGN_KEY_CHECKS=1');
