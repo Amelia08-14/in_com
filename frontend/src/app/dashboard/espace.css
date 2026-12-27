@@ -951,3 +951,19 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
 .brand-preview b { font-family: var(--font-slab); font-weight: 500; font-size: 18px; }
 .brand-preview i { font-style: normal; color: #fff; border-radius: 6px; padding: 6px 12px; font-size: 13px; }
 .brand-preview em { width: 40px; height: 6px; border-radius: 6px; }
+
+/* Espace client : modifier une demande de devis */
+.req-list { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.req-list legend { font-weight: 600; font-size: 14px; padding: 0 0 8px; }
+.req-list > label, .req-list > div { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+.req-list > label { cursor: pointer; }
+.req-list > div { justify-content: space-between; }
+.req-list > .on, .req-list > label:has(input:checked) { border-color: var(--navy); background: var(--info-soft); }
+.req-list input { width: 18px; height: 18px; flex: none; }
+.req-list small, .req-total small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; }
+.req-qty { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.req-qty button { width: 36px; height: 36px; border-radius: 8px; border: 1px solid var(--line-strong); background: #fff; font: inherit; font-size: 18px; cursor: pointer; }
+.req-qty button:disabled { opacity: .4; cursor: default; }
+.req-qty output { min-width: 24px; text-align: center; font-weight: 600; }
+.req-total { flex: 1 1 200px; font-weight: 600; font-size: 14px; }
+@media (max-width: 640px) { .req-list { grid-template-columns: 1fr; } }

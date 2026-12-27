@@ -22,7 +22,8 @@ const NEXT: Record<string, string[]> = {
 function cartStep(c: any): Step {
   const who = c.company || c.name;
   switch (c.status) {
-    case 'recue': return { title: 'Appeler le client', you: `Appelez ${who}${c.phone ? ` au ${c.phone}` : ''} sous 24 h, puis passez à « Client contacté ».`, then: 'le client voit l’étape sur sa page de suivi.' };
+    case 'recue': if (String(c.events?.at(-1)?.note || '').startsWith('Demande modifiée par le client')) return { title: 'Refaire le devis', you: `${who} a modifié sa demande : le détail est dans l’historique. Vérifiez les lignes et les prix, puis renvoyez le devis.`, then: 'le client reçoit le nouveau devis.' };
+      return { title: 'Appeler le client', you: `Appelez ${who}${c.phone ? ` au ${c.phone}` : ''} sous 24 h, puis passez à « Client contacté ».`, then: 'le client voit l’étape sur sa page de suivi.' };
     case 'contactee': return { title: 'Envoyer le devis', you: 'Envoyez le devis au client par e-mail ou WhatsApp : il passe à « Devis envoyé ». S’il accepte tout de suite, cliquez « Client signé ».', then: 'le client est prévenu que son devis est prêt.' };
     case 'devis_envoye': return { title: 'Obtenir la signature', you: 'Relancez le client. Quand il accepte, cliquez « Client signé » avec la formule et les documents.', then: 'le dossier est créé et le recouvrement reçoit « Encaisser ».' };
     case 'confirmee': return { tone: 'wait', title: 'Paiement attendu', you: 'Le recouvrement encaisse et confirme le paiement dans le dossier. Rien à faire sur ce devis.', then: 'l’équipe est attribuée, la production démarre et ce devis passe « En production » tout seul.' };
@@ -166,7 +167,7 @@ export default function Paniers() {
                   <td style={{ maxWidth: 340, fontSize: 13.5, color: 'var(--muted)' }}>{r.summary}</td>
                   <td>{r.total_monthly ? fmtDA(r.total_monthly) : '—'}</td>
                   <td>{r.total_once ? fmtDA(r.total_once) : '—'}</td>
-                  <td><Badge map={CART_STATUS} value={r.status} />{r.assigned_name && <span className="sub">{r.assigned_name}</span>}</td>
+                  <td><Badge map={CART_STATUS} value={r.status} />{Number(r.client_edited) === 1 && <> <span className="badge warn">Modifiée par le client</span></>}{r.assigned_name && <span className="sub">{r.assigned_name}</span>}</td>
                   <td>{fmtDate(r.created_at, true)}</td>
                   {me.role === 'admin' && <td onClick={(e) => e.stopPropagation()}>
                     <button className="btn btn-ghost btn-xs danger-text" onClick={() => confirm(`Supprimer le panier ${r.code} ? Le client ne pourra plus le suivre.`) && run(() => api(`/carts/${r.id}`, { method: 'DELETE' }), 'Panier supprimé', reload)}>Supprimer</button>

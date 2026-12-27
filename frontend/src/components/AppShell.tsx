@@ -113,7 +113,7 @@ export default function AppShell({ space, children }: { space: Space; children: 
   }, [menu]);
 
   useEffect(() => {
-    if (!getToken()) { router.replace(`${home}/connexion?next=${encodeURIComponent(path)}`); return; }
+    if (!getToken()) { router.replace(`${home}/connexion?next=${encodeURIComponent(path + window.location.search)}`); return; }
     // Chacun dans son espace : un client est renvoyé vers /espace-client, l'équipe vers /dashboard
     const check = (u: User | null) => {
       if (!u) return;

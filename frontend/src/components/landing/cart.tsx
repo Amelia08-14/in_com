@@ -183,9 +183,9 @@ function CartDrawer({ open, onClose, items, setItems, resume }: { open: boolean;
             <div className="check" aria-hidden="true"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24" /><path d="M15 27l7 7 15-16" /></svg></div>
             <p>Votre code de suivi</p>
             <p className="code">{code}</p>
-            <p className="muted">Un conseiller vous appelle sous 24 h ouvrées pour confirmer votre commande. Gardez ce code : il vous permet de suivre chaque étape.</p>
+            <p className="muted">Un conseiller vous appelle sous 24 h ouvrées pour confirmer votre commande. Gardez ce code : il vous permet de suivre chaque étape. Une idée en plus ? Vous pouvez encore modifier votre demande.</p>
             <a className="btn btn-primary btn-block" href={`/suivi/${code}`}>Suivre ma commande</a>
-            <a className="btn btn-ghost btn-block" href="/espace-client/demandes">Voir toutes mes demandes</a>
+            <a className="btn btn-ghost btn-block" href={`/espace-client/demandes?modifier=${code}`}>Modifier ma demande</a>
           </div>
         ) : items.length === 0 ? (
           <div className="drawer-body empty">

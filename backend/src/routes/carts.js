@@ -4,7 +4,7 @@
 const crypto = require('crypto');
 const { q, one } = require('../db');
 const { auth, allow } = require('../auth');
-const { notify, wrap, HttpError } = require('../util');
+const { notify, notifyRole, wrap, HttpError } = require('../util');
 const { quotePdf } = require('../quotePdf');
 const { isEmailConfigured, sendRawEmail } = require('../mailer');
 const { renderEmail, emailButton, emailPanel, escapeHtml, site } = require('../emailing/layout');
@@ -188,12 +188,72 @@ pub.get('/my/carts', auth, wrap(async (req, res) => {
      FROM carts c WHERE c.user_id=? ORDER BY c.created_at DESC`, [req.user.id]));
 }));
 
+// Le client modifie sa demande tant que rien n'est signé, puis redemande un devis.
+// Les lignes gardées le sont par leur numéro : prix et description écrits par l'équipe restent ceux de la base,
+// le client ne choisit que les quantités, la formule du catalogue et les prestations. Les nouvelles lignes sont au prix public.
+const OPEN_CART = ['recue', 'contactee', 'devis_envoye'];
+async function myCart(req) {
+  const c = await cartDetail('c.code=? AND c.user_id=?', [String(req.params.code).toUpperCase(), req.user.id]);
+  if (!c) throw new HttpError(404, 'Demande introuvable dans votre compte');
+  if (!OPEN_CART.includes(c.status)) throw new HttpError(400, 'Cette demande est déjà confirmée ou clôturée : contactez votre conseiller pour la modifier');
+  return c;
+}
+pub.get('/my/carts/:code', auth, wrap(async (req, res) => {
+  const c = await myCart(req);
+  res.json({ code: c.code, status: c.status, message: c.message, items: c.items.map(({ id, kind, ref, label, description, months, quantity, unit_price, total }) => ({ id, kind, ref, label, description, months, quantity, unit_price, total })) });
+}));
+pub.put('/my/carts/:code', auth, wrap(async (req, res) => {
+  const c = await myCart(req);
+  const raw = Array.isArray(req.body?.items) ? req.body.items : [];
+  if (!raw.length) throw new HttpError(400, 'Gardez au moins une formule ou une prestation dans votre demande');
+  if (raw.length > 30) throw new HttpError(400, 'Demande trop volumineuse');
+  const items = [];
+  const used = new Set();
+  for (const it of raw) {
+    if (!it?.id) { items.push(...await priceItems([it])); continue; }
+    const old = c.items.find((x) => x.id === Number(it.id));
+    if (!old || used.has(old.id)) throw new HttpError(409, 'Votre conseiller vient de modifier cette demande : rechargez la page');
+    used.add(old.id);
+    const quantity = old.kind === 'service' ? Math.min(999, Math.max(1, parseInt(it.quantity, 10) || old.quantity)) : old.quantity;
+    items.push({ ...old, quantity, total: old.kind === 'service' ? old.unit_price * quantity : old.total });
+  }
+  if (items.filter((i) => ['offer', 'custom'].includes(i.kind)).length > 1) throw new HttpError(400, 'Une seule formule par demande');
+  const message = String(req.body.message ?? '').trim().slice(0, 2000) || null;
+
+  // Ce qui change, écrit dans l'historique et envoyé à l'équipe
+  const name = (i) => `${i.label}${i.quantity > 1 ? ` × ${i.quantity}` : ''}`;
+  const added = items.filter((i) => !c.items.some((x) => x.label === i.label)).map(name);
+  const removed = c.items.filter((x) => !items.some((i) => i.label === x.label)).map(name);
+  const counts = items.flatMap((i) => { const x = c.items.find((y) => y.label === i.label); return x && x.quantity !== i.quantity ? [`${i.label} : ${x.quantity} → ${i.quantity}`] : []; });
+  const parts = [added.length && `ajouté ${added.join(', ')}`, removed.length && `retiré ${removed.join(', ')}`, counts.length && `nombre changé ${counts.join(', ')}`, message !== (c.message || null) && 'précisions mises à jour'].filter(Boolean);
+  if (!parts.length) throw new HttpError(400, 'Vous n’avez rien changé dans votre demande');
+  const what = parts.join(' ; ').slice(0, 400);
+
+  const formula = items.find((i) => ['offer', 'custom'].includes(i.kind));
+  // Retour à la première étape : l'ancien devis n'est plus valable, l'équipe en renvoie un nouveau
+  const r = await q(`UPDATE carts SET status='recue', total_once=?, total_monthly=?, message=? WHERE id=? AND status IN (?)`,
+    [items.filter((i) => i.kind === 'service').reduce((s, i) => s + i.total, 0), formula ? formula.unit_price : 0, message, c.id, OPEN_CART]);
+  if (!r.affectedRows) throw new HttpError(409, 'Cette demande vient d’être confirmée : contactez votre conseiller');
+  await q('DELETE FROM cart_items WHERE cart_id=?', [c.id]);
+  await insertItems(c.id, items);
+  await q("INSERT INTO cart_events (cart_id, status, note, user_id) VALUES (?, 'recue', ?, ?)", [c.id, `Demande modifiée par le client : ${what}`, req.user.id]);
+  if (formula?.kind === 'offer' && c.prospect_id) {
+    const o = await one('SELECT id FROM offers WHERE code=?', [formula.ref]);
+    if (o) await q('UPDATE prospects SET offer_id=? WHERE id=?', [o.id, c.prospect_id]);
+  }
+  const msg = `${c.company || c.name} a modifié sa demande ${c.code} et attend un nouveau devis : ${what}.`;
+  const resp = await q("SELECT id FROM users WHERE active=1 AND (role='responsable_communication' OR FIND_IN_SET('responsable_communication', extra_roles))");
+  if (c.assigned_to) await notify([c.assigned_to, ...resp.map((u) => u.id)], msg, '/dashboard/paniers');
+  else await notifyRole(['responsable_commercial', 'responsable_communication'], msg, '/dashboard/paniers');
+  res.json({ ok: true, code: c.code });
+}));
+
 // Suivi public : le code fait office de clé, on ne renvoie que ce qui est utile au client
 pub.get('/public/carts/:code', wrap(async (req, res) => {
   const c = await cartDetail('c.code=?', [String(req.params.code).toUpperCase()]);
   if (!c) throw new HttpError(404, 'Aucune commande ne correspond à ce code');
   res.json({
-    code: c.code, status: c.status, pdf: SENT.includes(c.status) && priced(c), created_at: c.created_at, updated_at: c.updated_at,
+    code: c.code, status: c.status, editable: !!c.user_id && OPEN_CART.includes(c.status), pdf: SENT.includes(c.status) && priced(c), created_at: c.created_at, updated_at: c.updated_at,
     first_name: String(c.name).split(' ')[0], company: c.company,
     total_once: c.total_once, total_monthly: c.total_monthly,
     conseiller: c.assigned_name ? String(c.assigned_name).split(' ')[0] : null,
@@ -256,7 +316,8 @@ crm.get('/carts', wrap(async (req, res) => {
   if (req.query.status) { where.push('c.status=?'); params.push(req.query.status); }
   res.json(await q(
     `SELECT c.*, u.name AS assigned_name, cb.name AS created_by_name,
-       (SELECT GROUP_CONCAT(label ORDER BY id SEPARATOR ' · ') FROM cart_items WHERE cart_id=c.id) AS summary
+       (SELECT GROUP_CONCAT(label ORDER BY id SEPARATOR ' · ') FROM cart_items WHERE cart_id=c.id) AS summary,
+       (SELECT e.note LIKE 'Demande modifiée par le client%' FROM cart_events e WHERE e.cart_id=c.id ORDER BY e.id DESC LIMIT 1) AS client_edited
      FROM carts c LEFT JOIN users u ON u.id=c.assigned_to LEFT JOIN users cb ON cb.id=c.created_by
      WHERE ${where.join(' AND ')} ORDER BY c.created_at DESC`, params));
 }));
@@ -268,7 +329,6 @@ crm.get('/carts/:id', wrap(async (req, res) => {
 }));
 
 // Devis pas encore signé : l'équipe corrige les lignes et chiffre les prestations « sur devis »
-const OPEN_CART = ['recue', 'contactee', 'devis_envoye'];
 crm.put('/carts/:id/items', wrap(async (req, res) => {
   const c = await one('SELECT * FROM carts WHERE id=?', [req.params.id]);
   if (!c) throw new HttpError(404, 'Panier introuvable');

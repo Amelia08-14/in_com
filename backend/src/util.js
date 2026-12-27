@@ -4,8 +4,10 @@ const { sendNotificationEmail } = require('./mailer');
 // Notification CRM (cloche) + e-mail pour les rôles configurés (voir mailer.js)
 async function notify(userIds, message, link = null) {
   const ids = [...new Set([].concat(userIds).filter(Boolean))];
+  // La colonne garde 300 caractères : un message plus long est coupé, il ne doit jamais bloquer l'action en cours
+  const short = [...String(message)].length > 300 ? `${[...String(message)].slice(0, 299).join('')}…` : message;
   for (const id of ids) {
-    await q('INSERT INTO notifications (user_id, message, link) VALUES (?,?,?)', [id, message, link]);
+    await q('INSERT INTO notifications (user_id, message, link) VALUES (?,?,?)', [id, short, link]);
   }
   if (ids.length && process.env.SMTP_HOST) {
     const users = await q('SELECT id, name, email, role FROM users WHERE active=1 AND id IN (?)', [ids]);

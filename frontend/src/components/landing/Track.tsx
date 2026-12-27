@@ -33,7 +33,7 @@ const STEPS: [string, string, string][] = [
 ];
 
 type Cart = {
-  pdf?: boolean; code: string; status: string; created_at: string; updated_at: string; first_name: string; company: string | null;
+  pdf?: boolean; editable?: boolean; code: string; status: string; created_at: string; updated_at: string; first_name: string; company: string | null;
   total_once: number; total_monthly: number; conseiller: string | null;
   items: { kind: string; label: string; description?: string | null; months: number | null; quantity: number; unit_price: number; total: number }[];
   events: { status: string; note: string | null; created_at: string }[];
@@ -118,6 +118,7 @@ export function TrackView({ code }: { code: string }) {
           {cart.total_once > 0 && <div><dt>Services ponctuels</dt><dd>{fmt(cart.total_once)} DA HT</dd></div>}
         </dl>
         {cart.pdf && <p><a className="btn btn-accent" href={`${API_URL}/public/carts/${encodeURIComponent(cart.code)}/devis.pdf`} target="_blank" rel="noreferrer">Ouvrir mon devis (PDF)</a></p>}
+        {cart.editable && <p><a className="btn btn-ghost" href={`/espace-client/demandes?modifier=${encodeURIComponent(cart.code)}`}>Modifier ma demande</a></p>}
         <p className="muted small">Cette page se met à jour toute seule. Une fois la commande confirmée, vos identifiants d’espace client vous sont envoyés pour valider chaque contenu.</p>
       </section>
     </div>
