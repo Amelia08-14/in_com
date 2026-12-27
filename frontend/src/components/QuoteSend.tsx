@@ -47,7 +47,7 @@ export default function QuoteSend({ id, version = 0, onSent, onEdit }: { id: num
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => openPdf(true)}>Télécharger</button>
         </div>
       </div>
-      {open && !c.priced && <div className="notice" role="alert">Une prestation est encore « sur devis ». Indiquez son prix avec « Modifier le devis » pour pouvoir l’envoyer.</div>}
+      {open && !c.priced && <div className="notice" role="alert">Il manque un prix (formule sur mesure ou prestation « sur devis »). Indiquez-le avec « Modifier le devis » pour pouvoir l’envoyer.</div>}
       {open && c.priced && <>
         <label className="field"><span>Message au client (facultatif)</span><textarea className="textarea" rows={2} value={message} maxLength={2000} onChange={(e) => setMessage(e.target.value)} placeholder="Voici votre devis…" /></label>
         <div className="quote-send-ways">

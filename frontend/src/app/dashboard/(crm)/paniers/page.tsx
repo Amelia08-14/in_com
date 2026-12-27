@@ -90,8 +90,8 @@ function CartModal({ id, onClose, onDone }: { id: number; onClose: () => void; o
                   <tr key={i.id}>
                     <td><b>{i.label}</b><span className="sub">{i.kind === 'offer' ? 'Offre' : i.kind === 'custom' ? 'Formule sur mesure' : i.kind === 'devis' ? 'Sur devis' : 'Service'}</span>{i.description && <span className="sub item-desc">{i.description}</span>}</td>
                     <td>{i.quantity}</td>
-                    <td>{i.kind === 'devis' ? 'Sur devis' : FORMULA.includes(i.kind) ? `${fmtDA(i.unit_price)} / mois` : fmtDA(i.unit_price)}</td>
-                    <td>{i.kind === 'devis' ? '—' : fmtDA(i.total)}</td>
+                    <td>{i.kind === 'devis' || !i.unit_price ? 'Sur devis' : FORMULA.includes(i.kind) ? `${fmtDA(i.unit_price)} / mois` : fmtDA(i.unit_price)}</td>
+                    <td>{i.kind === 'devis' || !i.unit_price ? '—' : fmtDA(i.total)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -107,7 +107,7 @@ function CartModal({ id, onClose, onDone }: { id: number; onClose: () => void; o
             </ol>
           </div>
           <NextStep step={cartStep(c)}>
-            {['recue', 'contactee', 'devis_envoye'].includes(c.status) && !signing && <button className="btn btn-ok btn-sm" onClick={startSign}>Client signé</button>}
+            {['recue', 'contactee', 'devis_envoye'].includes(c.status) && !signing && !c.items.some((i: any) => i.kind === 'custom' && !i.unit_price) && <button className="btn btn-ok btn-sm" onClick={startSign}>Client signé</button>}
           </NextStep>
           {signing && (
             <div style={{ display: 'grid', gap: 10 }}>

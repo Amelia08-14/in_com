@@ -59,6 +59,7 @@ function quotePdf(c, details = {}) {
     const room = (h) => { if (y + h > BOTTOM) { doc.addPage(); y = 48; return true; } return false; };
     head();
     for (const i of c.items) {
+      const todo = i.kind === 'devis' || (i.kind === 'custom' && !i.unit_price); // prix pas encore fixé
       const monthly = MONTHLY.includes(i.kind);
       const more = i.kind === 'offer' ? (details[i.ref] || []).map((x) => `• ${x}`).join('\n') : i.description || '';
       const h1 = height(i.label, 255, 10.5, true);
@@ -67,14 +68,14 @@ function quotePdf(c, details = {}) {
       put(i.label, col.label, y + 10, { bold: true, size: 10.5, color: INK, width: 255 });
       if (more) put(more, col.label, y + 14 + h1, { size: 9, color: MUTED, width: 255 });
       put(monthly ? `${i.months} mois` : i.quantity, col.qty, y + 10, { width: 48, align: 'center' });
-      put(i.kind === 'devis' ? '—' : da(i.unit_price) + (monthly ? ' / mois' : ''), col.unit - 12, y + 10, { size: 9.5, width: 92, align: 'right' });
-      put(i.kind === 'devis' ? 'À chiffrer' : da(i.total), col.total, y + 10, { bold: true, width: R - col.total - 10, align: 'right' });
+      put(todo ? '—' : da(i.unit_price) + (monthly ? ' / mois' : ''), col.unit - 12, y + 10, { size: 9.5, width: 92, align: 'right' });
+      put(todo ? 'À chiffrer' : da(i.total), col.total, y + 10, { bold: true, width: R - col.total - 10, align: 'right' });
       y += h;
       doc.moveTo(L, y).lineTo(R, y).lineWidth(0.7).strokeColor(LINE).stroke();
     }
 
     // Totaux
-    const formula = c.items.find((i) => MONTHLY.includes(i.kind));
+    const formula = c.items.find((i) => MONTHLY.includes(i.kind) && i.unit_price);
     const once = c.items.filter((i) => i.kind === 'service').reduce((s, i) => s + i.total, 0);
     const sums = [formula && [`Abonnement (${da(formula.unit_price)} × ${formula.months} mois)`, da(formula.total)], formula && once && ['Services ponctuels', da(once)]].filter(Boolean);
     room(sums.length * 20 + 70); y += 16;

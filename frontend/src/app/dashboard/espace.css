@@ -967,3 +967,8 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
 .req-qty output { min-width: 24px; text-align: center; font-weight: 600; }
 .req-total { flex: 1 1 200px; font-weight: 600; font-size: 14px; }
 @media (max-width: 640px) { .req-list { grid-template-columns: 1fr; } }
+.req-mine { display: grid; gap: 14px; border: 1px solid var(--navy); background: var(--info-soft); border-radius: 12px; padding: 14px; min-width: 0; }
+.req-mine > small { color: var(--muted); font-size: 13px; }
+.req-quotas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.req-quotas .req-qty input { width: 72px; height: 36px; text-align: center; padding: 0 4px; }
+@media (max-width: 640px) { .req-quotas { grid-template-columns: 1fr; } .req-quotas .field { display: flex; align-items: center; justify-content: space-between; } }

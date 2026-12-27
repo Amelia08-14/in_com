@@ -40,7 +40,8 @@ function cleanDescription(v) {
 
 const qty999 = (v) => Math.min(999, Math.max(0, parseInt(v, 10) || 0));
 
-// allowCustom : la formule sur mesure (quotas et prix choisis) n'est proposée que dans le CRM, par un commercial
+// allowCustom : saisie par l'équipe, qui choisit les prix et les descriptions.
+// Le client peut composer une formule sur mesure (quotas, réseaux, durée), mais sans prix : l'équipe la chiffre avant l'envoi.
 async function priceItems(raw, { allowCustom = false } = {}) {
   if (!Array.isArray(raw) || raw.length === 0) throw new HttpError(400, 'Le panier est vide');
   if (raw.length > 30) throw new HttpError(400, 'Panier trop volumineux');
@@ -65,14 +66,14 @@ async function priceItems(raw, { allowCustom = false } = {}) {
       const s = await one('SELECT * FROM services WHERE id=? AND active=1', [Number(it.ref)]);
       if (!s) throw new HttpError(400, 'Service inconnu');
       items.push({ kind: 'service', ref: String(s.id), label: s.name, description, months: null, quantity: qty, unit_price: s.price, total: s.price * qty });
-    } else if (it.kind === 'custom' && allowCustom) {
-      // Formule sur mesure : nombre de posts, stories et reels par mois, prix mensuel et durée choisis par le commercial
+    } else if (it.kind === 'custom') {
+      // Formule sur mesure : nombre de posts, stories et reels par mois, réseaux et durée ; prix mensuel fixé par l'équipe seulement
       const posts = qty999(it.posts_month), stories = qty999(it.stories_month), reels = qty999(it.reels_month);
-      const price = Math.min(100000000, Math.max(0, parseInt(it.unit_price, 10) || 0));
+      const price = allowCustom ? Math.min(100000000, Math.max(0, parseInt(it.unit_price, 10) || 0)) : 0;
       if (!posts && !stories && !reels) throw new HttpError(400, 'Formule sur mesure : indiquez au moins un nombre de posts, stories ou reels');
-      if (!price) throw new HttpError(400, 'Formule sur mesure : indiquez le prix mensuel');
+      if (allowCustom && !price) throw new HttpError(400, 'Formule sur mesure : indiquez le prix mensuel');
       const months = [1, 3, 6, 12].includes(Number(it.months)) ? Number(it.months) : 6;
-      const parts = [posts && `${posts} posts`, stories && `${stories} stories`, reels && `${reels} reels`].filter(Boolean).join(' · ');
+      const parts = [posts && `${posts} post${posts > 1 ? 's' : ''}`, stories && `${stories} ${stories > 1 ? 'stories' : 'story'}`, reels && `${reels} reel${reels > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
       const networks = cleanNetworks(it.networks);
       items.push({ kind: 'custom', ref: 'custom', label: `Formule sur mesure : ${parts}${networks ? ` (${networks})` : ''}, ${months} mois`.slice(0, 160), months, quantity: 1, unit_price: price, total: price * months,
         description, posts_month: posts, stories_month: stories, reels_month: reels, networks });
@@ -115,7 +116,7 @@ async function cartDetail(where, params) {
 }
 
 // Devis prêt à être envoyé : toutes les lignes ont un prix
-const priced = (c) => c.items.length > 0 && !c.items.some((i) => i.kind === 'devis');
+const priced = (c) => c.items.length > 0 && !c.items.some((i) => i.kind === 'devis' || (i.kind === 'custom' && !i.unit_price));
 // Le client n'ouvre le PDF qu'une fois le devis envoyé
 const SENT = ['devis_envoye', 'confirmee', 'en_production', 'livree'];
 const pdfLink = (code) => `${site()}/api/public/carts/${code}/devis.pdf`;
@@ -200,7 +201,7 @@ async function myCart(req) {
 }
 pub.get('/my/carts/:code', auth, wrap(async (req, res) => {
   const c = await myCart(req);
-  res.json({ code: c.code, status: c.status, message: c.message, items: c.items.map(({ id, kind, ref, label, description, months, quantity, unit_price, total }) => ({ id, kind, ref, label, description, months, quantity, unit_price, total })) });
+  res.json({ code: c.code, status: c.status, message: c.message, items: c.items.map(({ id, kind, ref, label, description, months, quantity, unit_price, total, posts_month, stories_month, reels_month, networks }) => ({ id, kind, ref, label, description, months, quantity, unit_price, total, posts_month, stories_month, reels_month, networks })) });
 }));
 pub.put('/my/carts/:code', auth, wrap(async (req, res) => {
   const c = await myCart(req);
@@ -354,7 +355,7 @@ crm.post('/carts/:id/send', wrap(async (req, res) => {
   const c = await cartDetail('c.id=?', [req.params.id]);
   if (!c) throw new HttpError(404, 'Panier introuvable');
   if (!OPEN_CART.includes(c.status)) throw new HttpError(400, 'Ce devis est déjà signé ou clôturé');
-  if (!priced(c)) throw new HttpError(400, 'Indiquez le prix des prestations « sur devis » avant d’envoyer le devis');
+  if (!priced(c)) throw new HttpError(400, 'Indiquez le prix de la formule sur mesure et des prestations « sur devis » avant d’envoyer le devis');
   const { channel } = req.body || {};
   if (!['email', 'whatsapp'].includes(channel)) throw new HttpError(400, 'Moyen d’envoi inconnu');
   if (channel === 'email') {
