@@ -1,9 +1,10 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// Finance : ce que chaque client doit, ce qu'il a versé et comment ; commissions du personnel affecté.
+// Finance : ce que chaque client doit, ce qu'il a versé et comment ; commissions du personnel affecté ; factures et décharges.
 import { useEffect, useState } from 'react';
 import { Empty, Kpi, Modal, PageHead, Tabs, useAction, useData, useToast } from '@/components/ui';
-import { API_URL, api, fmtDA, getToken, qs } from '@/lib/api';
+import { DocRow, DocsTab, InvoiceModal, ReceiptModal, download, exportDocs } from '@/components/FinanceDocs';
+import { api, fmtDA, qs } from '@/lib/api';
 
 const STATE: Record<string, string> = { a_jour: 'ok', solde: 'ok', en_retard: 'danger', a_payer: 'warn', non_demarre: 'warn', annule: 'neutral' };
 const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
@@ -19,15 +20,6 @@ function MonthSelect({ value, onChange, ahead = 0, label }: { value: string; onC
   const now = new Date();
   const months = Array.from({ length: 36 + ahead }, (_, i) => { const d = new Date(now.getFullYear(), now.getMonth() + ahead - i, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; });
   return <select className="select" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>{!value && <option value="">Depuis le début</option>}{months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}</select>;
-}
-
-async function download(path: string, name: string) {
-  const res = await fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${getToken()}` } });
-  if (!res.ok) throw new Error('Export impossible, réessayez');
-  const url = URL.createObjectURL(await res.blob());
-  const a = document.createElement('a');
-  a.href = url; a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
 // Une personne affectée au client : ses commissions, et de quoi en ajouter une
@@ -64,6 +56,9 @@ function Member({ m, prospectId, onDone }: { m: any; prospectId: number; onDone:
 }
 
 function ClientModal({ c, onClose, onDone }: { c: any; onClose: () => void; onDone: () => void }) {
+  const [make, setMake] = useState<any>(null); // 'facture', ou le paiement dont on fait la décharge
+  if (make === 'facture') return <InvoiceModal client={c} onClose={() => setMake(null)} onDone={onDone} />;
+  if (make) return <ReceiptModal client={c} payment={make} onClose={() => setMake(null)} onDone={onDone} />;
   return (
     <Modal wide title={c.name} onClose={onClose} footer={<button className="btn btn-ghost" onClick={onClose}>Fermer</button>}>
       <div className="fin-sum">
@@ -87,8 +82,13 @@ function ClientModal({ c, onClose, onDone }: { c: any; onClose: () => void; onDo
         {!c.payments.length && <p className="muted-line">Aucun paiement reçu pour l’instant.</p>}
         {c.payments.map((x: any) => (
           <div key={x.key} className="fin-line"><div><b>{fmtDate(x.date)}</b><span className="sub">{[x.label, x.contract_no && `contrat N° ${x.contract_no}`, x.by_name && `enregistré par ${x.by_name}`].filter(Boolean).join(' · ')}</span></div>
-            <div className="fin-amount"><b>{fmtDA(x.amount)}</b><span className="sub">{x.mode || 'mode non précisé'}</span></div></div>
+            <div className="fin-amount"><b>{fmtDA(x.amount)}</b><span className="sub">{x.mode || 'mode non précisé'}</span>
+              {x.receipt ? <span className="sub">Décharge {x.receipt.number}</span> : x.mode !== 'Virement' && x.amount > 0 && <button className="btn btn-ghost btn-xs" onClick={() => setMake(x)}>Faire la décharge</button>}</div></div>
         ))}
+      </section>
+      <section className="fin-sec"><div className="fin-member-head"><h2>Factures et décharges</h2><button className="btn btn-primary btn-sm" onClick={() => setMake('facture')}>Nouvelle facture</button></div>
+        {!c.docs.length && <p className="muted-line">Aucun document pour l’instant. La décharge se fait depuis un paiement reçu en espèces, juste au-dessus.</p>}
+        {c.docs.map((d: any) => <DocRow key={d.id} d={d} onDone={onDone} />)}
       </section>
       <section className="fin-sec"><h2>Personnel affecté et commissions</h2>
         {!c.team.length && <p className="muted-line">Personne n’est encore affecté à ce client. L’équipe est attribuée au premier paiement.</p>}
@@ -173,14 +173,15 @@ export default function Finance() {
   const toast = useToast();
   const [tab, setTab] = useState('clients');
   const [month, setMonth] = useState(thisMonth());
-  useEffect(() => { if (new URLSearchParams(window.location.search).get('onglet') === 'commissions') setTab('commissions'); }, []);
-  const exporter = () => (tab === 'clients' ? download('/finance/export/clients', `finance-clients-${thisMonth()}.csv`) : download(`/finance/export/commissions${qs({ month })}`, `commissions-${month || 'total'}.csv`)).catch((e) => toast(e.message, true));
+  const [kind, setKind] = useState('');
+  useEffect(() => { const t = new URLSearchParams(window.location.search).get('onglet'); if (t === 'commissions' || t === 'documents') setTab(t); }, []);
+  const exporter = () => (tab === 'documents' ? exportDocs(kind) : tab === 'clients' ? download('/finance/export/clients', `finance-clients-${thisMonth()}.csv`) : download(`/finance/export/commissions${qs({ month })}`, `commissions-${month || 'total'}.csv`)).catch((e) => toast(e.message, true));
   return (
     <>
-      <PageHead title="Finance" sub={tab === 'clients' ? 'Ce que chaque client doit, ce qu’il a versé et comment. Cliquez sur un client pour voir ses paiements et mettre les commissions.' : 'Ce que gagne chaque personne, client par client. Les pourcentages sont calculés sur l’argent réellement versé.'}
+      <PageHead title="Finance" sub={tab === 'clients' ? 'Ce que chaque client doit, ce qu’il a versé et comment. Cliquez sur un client pour voir ses paiements, faire une facture ou une décharge et mettre les commissions.' : tab === 'documents' ? 'Tous les documents créés, avec leur PDF. Un document ne se modifie pas : en cas d’erreur, annulez-le et refaites-le.' : 'Ce que gagne chaque personne, client par client. Les pourcentages sont calculés sur l’argent réellement versé.'}
         actions={<button className="btn btn-primary" onClick={exporter}>Exporter (Excel)</button>} />
-      <Tabs value={tab} onChange={setTab} items={[['clients', 'Clients'], ['commissions', 'Commissions']]} />
-      {tab === 'clients' ? <Clients /> : <Commissions month={month} setMonth={setMonth} />}
+      <Tabs value={tab} onChange={setTab} items={[['clients', 'Clients'], ['documents', 'Factures et décharges'], ['commissions', 'Commissions']]} />
+      {tab === 'clients' ? <Clients /> : tab === 'documents' ? <DocsTab kind={kind} setKind={setKind} /> : <Commissions month={month} setMonth={setMonth} />}
     </>
   );
 }

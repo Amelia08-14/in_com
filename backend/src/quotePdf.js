@@ -102,4 +102,4 @@ function quotePdf(c, details = {}) {
   });
 }
 
-module.exports = { quotePdf };
+module.exports = { quotePdf, clean, LOGO, INK, ORANGE, TEXT, MUTED, LINE, PAPER };

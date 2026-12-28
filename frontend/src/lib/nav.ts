@@ -67,7 +67,7 @@ export const NAV: Record<string, NavItem[]> = {
   media_buyer: [dash, myTasks, rapports, myDossiers, myClients, team, chat, avis],
   community_manager: [dash, { ...validation, label: 'À valider et publier' }, rapports, dossiers, myClients, team, chat, avis],
   recouvrement: [dash, { ...dossiers, label: 'Dossiers à encaisser' }, { ...ventes, label: 'Commandes client' }, planning, sav, team],
-  finance: [dash, { ...finance, label: 'Clients et commissions' }, team],
+  finance: [dash, { ...finance, label: 'Clients et factures' }, team],
 };
 
 // Espace client (/espace-client) : séparé du CRM de l'équipe

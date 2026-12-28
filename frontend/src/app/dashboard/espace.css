@@ -1048,3 +1048,34 @@ table.t input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--
 .fb-edit { width: 100%; display: grid; gap: 10px; }
 .fb-edit > div { display: flex; gap: 8px; }
 @media (max-width: 640px) { .fb-kinds { grid-template-columns: 1fr 1fr; } }
+
+/* Factures et décharges */
+.doc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.doc-grid .full { grid-column: 1 / -1; }
+.doc-h { font-size: 16px; margin: 6px 0 8px; }
+.doc-warn { background: #fff4ec; border: 1px solid var(--orange); border-radius: 12px; padding: 12px 14px; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.doc-warn p { margin: 0; }
+.doc-items { display: grid; gap: 8px; margin-bottom: 10px; max-height: 300px; overflow: auto; }
+.doc-items label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; cursor: pointer; }
+.doc-items label.off { opacity: .6; cursor: default; }
+.doc-items small { display: block; color: var(--muted); font-size: 12.5px; }
+.doc-items label > b { white-space: nowrap; }
+.doc-lines { display: grid; gap: 10px; margin-bottom: 10px; }
+.doc-lines > div { display: grid; grid-template-columns: minmax(0, 1fr) 84px 130px auto; gap: 8px; align-items: end; }
+.doc-lines .btn { margin-bottom: 6px; }
+.doc-total { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 6px 18px; border-top: 1px solid var(--line); padding-top: 12px; }
+.doc-total strong { font-size: 20px; color: var(--navy); }
+.doc-row { border-top: 1px solid var(--line); padding-bottom: 10px; }
+.doc-row:first-child { border-top: 0; }
+.doc-row .fin-line { border-top: 0; padding-bottom: 6px; }
+.doc-row.off .fin-amount b { text-decoration: line-through; color: var(--muted); }
+.doc-client { display: block; font-weight: 600; }
+.doc-actions, .doc-cancel { display: flex; flex-wrap: wrap; gap: 8px; }
+.doc-cancel { margin-top: 8px; }
+.doc-cancel .input { flex: 1 1 220px; min-width: 0; }
+@media (max-width: 640px) {
+  .doc-grid { grid-template-columns: 1fr; }
+  .doc-warn { flex-direction: column; align-items: flex-start; }
+  .doc-lines > div { grid-template-columns: 84px minmax(0, 1fr) auto; border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+  .doc-lines > div > label:first-child { grid-column: 1 / -1; }
+}
